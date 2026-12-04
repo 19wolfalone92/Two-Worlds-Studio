@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" huggingface_hub
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" huggingface_hub "Pillow>=10,<12"
       - name: Pin official weights by size and SHA, build real conditioning graph
         run: |
           python - <<'PY'
@@ -79,6 +79,7 @@ jobs:
                               h,m,s=map(float,v.split(":"));row[k]={"hours":h+m/60+s/3600}
                           elif isinstance(v,dict) and set(v)<= {"seconds","nanos"}:
                               row[k]={"hours":(float(v.get("seconds",0))+float(v.get("nanos",0))/1e9)/3600}
+                          elif isinstance(v,str) and re.fullmatch(r"[0-9PTHMSD:.+\- ]{1,40}",v):row[k]={"duration_literal":v}
                           elif type(v) in (float,int):row[k]={"unmapped_numeric":v}
                           else:row[k]={"unmapped_type":type(v).__name__}
                       visit(v,path+"/"+k)
