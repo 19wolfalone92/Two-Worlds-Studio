@@ -1,0 +1,91 @@
+name: Studio V8.1 - Wan pinned metadata and cache preflight (CPU only)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v81-wan-preflight.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" huggingface_hub
+      - name: Pin official weights by size and SHA, build real conditioning graph
+        run: |
+          python - <<'PY'
+          import json,re,hashlib
+          from huggingface_hub import HfApi
+          from studio.model_install import COMPONENTS
+          from studio.comfy_neural import wan22_workflow
+          api=HfApi()
+          repos={};items=[]
+          for repo,path,kind in COMPONENTS["wan22-5b"]:
+              if repo not in repos:repos[repo]=api.model_info(repo,files_metadata=True)
+              meta=repos[repo];item=next(x for x in meta.siblings if x.rfilename==path)
+              lfs=item.lfs
+              digest=getattr(lfs,"sha256",None) or (lfs.get("sha256") if isinstance(lfs,dict) else None)
+              assert re.fullmatch(r"[a-f0-9]{64}",digest or "") and item.size>0
+              items.append({"repo":repo,"revision":meta.sha,"path":path,"bytes":item.size,"sha256":digest})
+          original=api.model_info("Wan-AI/Wan2.2-TI2V-5B")
+          license_name=getattr(original.card_data,"license",None)
+          assert license_name=="apache-2.0"
+          graph=wan22_workflow("v8_fox_reference.png","A young red fox beneath an oak in rain breathes gently, blinks, turns its head and flicks its ears. Natural wet fur, steady camera, coherent raindrops.",20261205,width=576,height=1024,frames=49,steps=20)
+          assert graph["55"]["inputs"]["start_image"]==["56",0] and graph["56"]["inputs"]["image"]=="v8_fox_reference.png"
+          assert graph["57"]["inputs"]["fps"]==24
+          print("V81_WAN_METADATA",json.dumps({"original_revision":original.sha,"license":license_name,"components":items,"total_bytes":sum(x["bytes"] for x in items),"graph_sha256":hashlib.sha256(json.dumps(graph,sort_keys=True).encode()).hexdigest(),"frames":49,"size":[576,1024],"steps":20,"gpu_inference":False}))
+          PY
+      - name: Inspect exact prior Wan cache output file names, no weight download
+        run: |
+          python - <<'PY'
+          import json,subprocess
+          target="wolf19loner92/two-worlds-wan2-2-5b-private-video-proof"
+          result=subprocess.run(["kaggle","kernels","files",target,"--format","json","--page-size","200"],capture_output=True,text=True,timeout=60)
+          if result.returncode:
+              print("V81_WAN_CACHE",json.dumps({"state":"METADATA_UNAVAILABLE","returncode":result.returncode}));raise SystemExit(2)
+          data=json.loads(result.stdout)
+          if isinstance(data,dict):data=data.get("files",data.get("result"))
+          assert isinstance(data,list)
+          paths=[str(x.get("name",x.get("fileName",x.get("path","")))) for x in data if isinstance(x,dict)]
+          names=["wan2.2_ti2v_5B_fp16.safetensors","wan2.2_vae.safetensors","umt5_xxl_fp8_e4m3fn_scaled.safetensors"]
+          print("V81_WAN_CACHE",json.dumps({"listed":len(paths),"component_present":{n:any(p.endswith(n) for p in paths) for n in names},"bytes_verified":False,"scope":"one prior studio Wan kernel only"}))
+          PY
+      - name: Read exact typed quota fields without echoing credentials
+        if: always()
+        run: |
+          python - <<'PY'
+          import contextlib,io,json,re,datetime
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              from kaggle.api.kaggle_api_extended import KaggleApi
+              api=KaggleApi();api.authenticate();data=api.quota_view().to_dict()
+          rows=[]
+          def visit(obj,path=""):
+              if isinstance(obj,dict):
+                  row={}
+                  for k,v in obj.items():
+                      if k.lower() in {"timeused","totaltimeallowed","time_used","total_time_allowed"}:
+                          if isinstance(v,datetime.timedelta):row[k]={"hours":v.total_seconds()/3600}
+                          elif isinstance(v,str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?s",v):row[k]={"hours":float(v[:-1])/3600}
+                          elif isinstance(v,str) and re.fullmatch(r"[0-9]+:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?",v):
+                              h,m,s=map(float,v.split(":"));row[k]={"hours":h+m/60+s/3600}
+                          elif isinstance(v,dict) and set(v)<= {"seconds","nanos"}:
+                              row[k]={"hours":(float(v.get("seconds",0))+float(v.get("nanos",0))/1e9)/3600}
+                          elif type(v) in (float,int):row[k]={"unmapped_numeric":v}
+                          else:row[k]={"unmapped_type":type(v).__name__}
+                      visit(v,path+"/"+k)
+                  if row:rows.append({"resource":"GPU" if "gpu" in path.lower() else "TPU" if "tpu" in path.lower() else "UNKNOWN","fields":row})
+              elif isinstance(obj,list):
+                  for v in obj:visit(v,path)
+          visit(data)
+          assert rows
+          print("V81_QUOTA_TYPED",json.dumps(rows))
+          PY
