@@ -22,47 +22,20 @@ jobs:
       - name: Require actual free allowance before a single hardware-only job
         run: |
           python - <<'PY'
-          import contextlib,io,json,re,datetime,os
-          def duration(v):
-              if isinstance(v,datetime.timedelta):return v.total_seconds()/3600
-              if isinstance(v,dict) and set(v)<= {"seconds","nanos"}:return (float(v.get("seconds",0))+float(v.get("nanos",0))/1e9)/3600
-              if not isinstance(v,str):return None
-              v=v.strip()
-              m=re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)",v,re.I)
-              if m:
-                  x=float(m[1]);u=m[2].lower();return x if u.startswith("h") else x/60 if u.startswith("m") else x/3600
-              m=re.fullmatch(r"(\d+):(\d{2}):(\d{2}(?:\.\d+)?)",v)
-              if m:return float(m[1])+float(m[2])/60+float(m[3])/3600
-              m=re.fullmatch(r"PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?",v,re.I)
-              if m and any(m.groups()):return float(m[1] or 0)+float(m[2] or 0)/60+float(m[3] or 0)/3600
-              parts=re.findall(r"(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)",v,re.I)
-              if parts and re.fullmatch(r"(?:\s*\d+(?:\.\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\s*)+",v,re.I):
-                  return sum(duration(n+u) for n,u in parts)
-              return None
+          import contextlib,io,json,datetime
+          # Never serialize SDK timedelta through its known defective to_dict().
+          def hours(v):
+              if not isinstance(v,datetime.timedelta):raise ValueError("UNEXPECTED_QUOTA_FIELD")
+              return v.total_seconds()/3600
+          assert hours(datetime.timedelta(days=1,hours=6))==30.0
+          assert abs(hours(datetime.timedelta(seconds=259,microseconds=429000))*3600-259.429)<1e-8
+          assert hours(datetime.timedelta(0))==0.0
           with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
               from kaggle.api.kaggle_api_extended import KaggleApi
-              api=KaggleApi();api.authenticate();data=api.quota_view().to_dict()
-          rows=[]
-          def visit(obj,path=""):
-              if isinstance(obj,dict):
-                  if "gpu" in path.lower() and any(k in obj for k in ("timeUsed","totalTimeAllowed")):
-                      rows.append((obj.get("timeUsed"),obj.get("totalTimeAllowed")))
-                  for k,v in obj.items():visit(v,path+"/"+k)
-              elif isinstance(obj,list):
-                  for v in obj:visit(v,path)
-          visit(data)
-          assert len(rows)==1
-          used,total=map(duration,rows[0])
-          safe={"used_hours":used,"total_hours":total,"remaining_hours":None,"gpu_submit_allowed":False}
-          if used is not None and total is not None and 0<=used<=total:
-              safe["remaining_hours"]=round(total-used,6)
-              safe["gpu_submit_allowed"]=total-used>=0.25
-          else:
-              v=rows[0][0]
-              if isinstance(v,str):
-                  # Only expose an exact, small, non-secret numeric duration literal.
-                  safe["unmapped_duration_length"]=len(v)
-                  if re.fullmatch(r"[0-9.,: +\-PTHMSDpthmsd]{1,40}",v):safe["unmapped_duration_literal"]=v
+              api=KaggleApi();api.authenticate();response=api.quota_view()
+          used,total=hours(response.gpu_quota.time_used),hours(response.gpu_quota.total_time_allowed)
+          assert 0<=used<=total
+          safe={"used_hours":used,"total_hours":total,"remaining_hours":total-used,"gpu_submit_allowed":total-used>=0.25,"typed_duration_regressions":3,"quota_refresh_at":response.quota_refresh_time.isoformat() if response.quota_refresh_time else None}
           print("V81_GPU_QUOTA_GATE",json.dumps(safe))
           if not safe["gpu_submit_allowed"]:raise SystemExit("QUOTA_NOT_VERIFIED_OR_INSUFFICIENT")
           PY
@@ -77,6 +50,7 @@ jobs:
           from pathlib import Path
           import torch
           assert torch.cuda.is_available()
+          Path("/kaggle/temp").mkdir(parents=True,exist_ok=True)
           devices=[]
           for i in range(torch.cuda.device_count()):
               free,total=torch.cuda.mem_get_info(i)
