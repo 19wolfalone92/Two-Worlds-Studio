@@ -1,0 +1,55 @@
+name: Studio V8.2 forensic inventory and quota (read only CPU)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v82-forensic-inventory.yml"]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2"
+      - name: Read original kernel v1 metadata and actual quota only
+        run: |
+          python - <<'PY'
+          import contextlib,io,json,re,subprocess
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          kernel="wolf19loner92/studio-v82-wan-pilot-47423744437"
+          def cmd(args):
+              p=subprocess.run(["kaggle","kernels",*args],capture_output=True,text=True,timeout=60)
+              if p.returncode:raise RuntimeError("CLI_FAILED_"+str(p.returncode))
+              return p.stdout
+          status=cmd(["status",kernel])
+          m=re.search(r"KernelWorkerStatus\.([A-Z_]+)",status);assert m
+          print("V82_FORENSIC_STATUS",m[1])
+          data=json.loads(cmd(["files",kernel+"/1","--format","json","--page-size","200"]))
+          if isinstance(data,dict):data=data.get("files",data.get("result"))
+          assert isinstance(data,list) and len(data)<200
+          names=[]
+          for x in data:
+              if not isinstance(x,dict):raise ValueError("unexpected file metadata")
+              name=str(x.get("name",x.get("fileName",x.get("path",""))))
+              if not re.fullmatch(r"[a-zA-Z0-9_./-]{1,250}",name):raise ValueError("invalid filename")
+              names.append(name)
+          print("V82_FORENSIC_V1_FILES",json.dumps({"count":len(names),"names":names,"mp4":[x for x in names if x.lower().endswith(".mp4")],"latent":[x for x in names if x.lower().endswith(".latent")]}))
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();q=api.quota_view()
+              rows=api.kernels_list(mine=True,search="studio-v82-wan-pilot",page_size=100)
+          assert len(rows)<100
+          refs=[str(getattr(x,"ref","")) for x in rows if re.fullmatch(r"wolf19loner92/studio-v82-wan-pilot-[0-9]+",str(getattr(x,"ref","")))]
+          states={}
+          for ref in refs:
+              m=re.search(r"KernelWorkerStatus\.([A-Z_]+)",cmd(["status",ref]));assert m
+              states[ref]=m[1]
+          print("V82_FORENSIC_PILOT_STATES",json.dumps(states))
+          used=q.gpu_quota.time_used.total_seconds()/3600
+          total=q.gpu_quota.total_time_allowed.total_seconds()/3600
+          print("V82_FORENSIC_QUOTA",json.dumps({"used_hours":used,"total_hours":total,"remaining_hours":total-used,"gpu_submitted":False}))
+          PY
