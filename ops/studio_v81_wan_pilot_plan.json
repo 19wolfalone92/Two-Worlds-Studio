@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "project": "two-worlds-studio",
+  "stage": "WAITING_FOR_OWNER_REFERENCE_APPROVAL",
+  "reference": {
+    "kernel": "wolf19loner92/studio-v8-fox-reference-47362030162",
+    "version": 1,
+    "file": "v8_fox_reference.png",
+    "sha256": "92a8b53d6c6186942ebefc9fbb6607438d07fbebd07a64a91af2594753db275e",
+    "receipt_sha256": "f4d3220ea4d6136669b288d50bd0c4805b21911f90b856f0a2d3582bf29a88f8",
+    "bytes": 1061081,
+    "dimensions": [
+      576,
+      1024
+    ],
+    "owner_approved": false
+  },
+  "model": {
+    "id": "Wan-AI/Wan2.2-TI2V-5B",
+    "revision": "921dbaf3f1674a56f47e83fb80a34bac8a8f203e",
+    "license": "Apache-2.0",
+    "components": [
+      {
+        "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+        "revision": "5df3a4a3ed0628002308022198249dbbbd045d09",
+        "path": "split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+        "bytes": 9999658848,
+        "sha256": "456f901338bd9eadbded3828b819109a9b68e8a525ca5cf8d0049a69fcfeca1e"
+      },
+      {
+        "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+        "revision": "5df3a4a3ed0628002308022198249dbbbd045d09",
+        "path": "split_files/vae/wan2.2_vae.safetensors",
+        "bytes": 1409400960,
+        "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+      },
+      {
+        "repo": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+        "revision": "d6258323e18f14c60d37899da97ca555f3118259",
+        "path": "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+        "bytes": 6735906897,
+        "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68"
+      }
+    ],
+    "total_bytes": 18144966705,
+    "cache_scope": "prior exact Wan kernel inspected; no matching files; other cache locations unverified"
+  },
+  "pilot": {
+    "source_revision": "e0daa094113367ab8a6d6f57c1a9c961a6d4b202",
+    "graph_sha256": "a71a19f522dbf77116f8d9767d4797e11bbfaf8d2c883c783e2294aa8e8d9305",
+    "prompt": "A young red fox beneath an oak in rain breathes gently, blinks, turns its head and flicks its ears. Natural wet fur, steady camera, coherent raindrops.",
+    "native_width": 576,
+    "native_height": 1024,
+    "native_frames": 49,
+    "fps": 24,
+    "seed": 20261205,
+    "steps": 20,
+    "cfg": 5,
+    "sampler": "uni_pc",
+    "scheduler": "simple",
+    "shift": 8,
+    "denoise": 1,
+    "one_attempt_only": true,
+    "proposed_memory_target_per_card_gib": 12,
+    "offload_candidate": "ComfyUI --lowvram --cpu-vae; one T4 selected; do not aggregate VRAM; measure actual dtype/device/peak RAM/VRAM and disk",
+    "preflight_status": "CPU graph and upstream metadata verified; exact runtime version, actual model staging, GPU inference and offload not qualified",
+    "approval_required": true,
+    "submitted": false
+  },
+  "final": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 24,
+    "min_frames": 240,
+    "min_duration_seconds": 10,
+    "native_generation_candidate_frames": 241,
+    "require_pilot_owner_approval": true,
+    "upscale": "neural candidate x2 then controlled downsample, actual model and temporal stability unverified",
+    "submitted": false
+  },
+  "constraints": {
+    "paid_resources": false,
+    "publish": false,
+    "main_changes": false,
+    "merge_pr79": false,
+    "ltx_fallback": "disabled until independent motion and color regression passes",
+    "fail_closed": "no repeated frames or synthetic camera-only animation; no automatic owner approval; require disk headroom and exact weight hashes before inference"
+  }
+}
