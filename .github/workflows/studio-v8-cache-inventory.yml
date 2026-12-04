@@ -1,0 +1,47 @@
+name: Studio V8 - bounded private cache inventory
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v8-cache-inventory.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2"
+      - name: One bounded list, no new GPU and no media readback
+        run: |
+          python - <<'PY'
+          import contextlib,io,json,re,sys
+          result={"gpu_submitted":False,"published":False,"candidates":[],"active_count":0,"unknown_count":0}
+          try:
+              with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+                  from kaggle.api.kaggle_api_extended import KaggleApi
+                  api=KaggleApi();api.authenticate()
+                  entries=api.kernels_list(mine=True,page_size=100)
+              result["listed"]=len(entries)
+              for entry in entries:
+                  ref=str(getattr(entry,"ref","") or "")
+                  status=str(getattr(entry,"status",getattr(entry,"last_run_status","UNKNOWN")) or "UNKNOWN").upper()
+                  if any(k in status for k in ("RUNNING","QUEUED","INITIALIZ","PENDING","STARTING")):result["active_count"]+=1
+                  if not any(k in status for k in ("RUNNING","QUEUED","INITIALIZ","PENDING","STARTING","COMPLETE","ERROR","CANCEL")):result["unknown_count"]+=1
+                  if re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+",ref) and re.search(r"model|cache|weights|flux|bootstrap",ref,re.I):
+                      # Only relevant model/cache kernel identifiers, never media.
+                      result["candidates"].append({"ref":ref,"status":status if re.fullmatch(r"[A-Z0-9_. -]{1,60}",status) else "UNKNOWN"})
+              result["status"]="INVENTORY_RETURNED"
+              result["inventory_complete"]=len(entries)<100
+          except Exception as exc:
+              result.update(status="INVENTORY_FAILED",error_class=type(exc).__name__)
+          print("STUDIO_V8_CACHE_INVENTORY",json.dumps(result,sort_keys=True))
+          sys.exit(0 if result["status"]=="INVENTORY_RETURNED" else 2)
+          PY
