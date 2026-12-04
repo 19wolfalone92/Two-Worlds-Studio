@@ -68,24 +68,36 @@ jobs:
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"]);d=root/"v82-worker";d.mkdir(mode=0o700)
           p=Path("ops/studio_v81_wan_pilot_plan.json").read_bytes()
-          ref=(root/"v82-ref/v8_fox_reference.png").read_bytes()
           buf=io.BytesIO()
           with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
-              for f in sorted(Path("studio").rglob("*.py")):
+              for name in ("studio/__init__.py","studio/comfy_neural.py","studio/release_gate.py","studio/video_ai_plan.py"):
+                  f=Path(name)
                   if f.is_symlink():raise RuntimeError("source symlink")
                   z.write(f,f.as_posix())
-          assert len(buf.getvalue())<5*1024**2
+          assert len(buf.getvalue())<150000
           worker=Path("tools/studio_v82_wan_pilot.py").read_text()
-          for token,raw in [("__V82_PLAN__",p),("__V82_REF__",ref),("__V82_SOURCE__",buf.getvalue())]:
+          for token,raw in [("__V82_PLAN__",p),("__V82_SOURCE__",buf.getvalue())]:
               assert worker.count(token)==1
               worker=worker.replace(token,base64.b64encode(raw).decode())
+          assert len(worker.encode())<250000
           compile(worker,"kernel_main.py","exec")
           (d/"kernel_main.py").write_text(worker)
           slug="studio-v82-wan-pilot-"+os.environ["GITHUB_RUN_ID"]
-          meta={"id":"wolf19loner92/"+slug,"title":slug,"code_file":"kernel_main.py","language":"python","kernel_type":"script","is_private":"true","enable_gpu":"true","enable_internet":"true","machine_shape":"NvidiaTeslaT4","dataset_sources":[],"competition_sources":[],"kernel_sources":[],"model_sources":[]}
+          meta={"id":"wolf19loner92/"+slug,"title":slug,"code_file":"kernel_main.py","language":"python","kernel_type":"script","is_private":"true","enable_gpu":"true","enable_internet":"true","machine_shape":"NvidiaTeslaT4","dataset_sources":[],"competition_sources":[],"kernel_sources":["wolf19loner92/studio-v8-fox-reference-47362030162"],"model_sources":[]}
           (d/"kernel-metadata.json").write_text(json.dumps(meta))
           with open(os.environ["GITHUB_ENV"],"a") as f:f.write("V82_KERNEL="+meta["id"]+"\n")
           print("V82_PRIVATE_KERNEL",meta["id"])
+          PY
+      - name: Confirm rejected original submission did not create a kernel
+        run: |
+          python - <<'PY'
+          import contextlib,io
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();rows=api.kernels_list(mine=True,search="studio-v82-wan-pilot-47423565027",page_size=100)
+          assert len(rows)<100
+          assert not any(str(getattr(x,"ref","")).endswith("/studio-v82-wan-pilot-47423565027") for x in rows), "EXISTING_JOB_STOP_NO_RESUBMIT"
+          print("V82_REJECTED_KERNEL_ABSENT_FROM_EXACT_SEARCH")
           PY
       - name: Submit exactly one private free GPU pilot
         run: |
