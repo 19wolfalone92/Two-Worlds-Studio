@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "project": "two-worlds-studio",
-  "stage": "WAITING_FOR_OWNER_REFERENCE_APPROVAL",
+  "stage": "OWNER_REFERENCE_APPROVED_PILOT_AUTHORIZED",
   "reference": {
     "kernel": "wolf19loner92/studio-v8-fox-reference-47362030162",
     "version": 1,
@@ -13,7 +13,8 @@
       576,
       1024
     ],
-    "owner_approved": false
+    "owner_approved": true,
+    "approval_scope": "exact PNG SHA-256, one Wan2.2 pilot only; no final video approval"
   },
   "model": {
     "id": "Wan-AI/Wan2.2-TI2V-5B",
