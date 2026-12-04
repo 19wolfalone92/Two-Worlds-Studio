@@ -1,0 +1,89 @@
+name: Studio V8.2 - reconnect existing pilot only (no GPU submission)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v82-reconnect.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      V82_KERNEL: wolf19loner92/studio-v82-wan-pilot-47423744437
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" "Pillow>=10,<12" cryptography
+      - name: Observe existing kernel with validated polling limits, no resubmit
+        run: python -m studio.kaggle_api poll --kernel "$V82_KERNEL" --timeout 5400 --interval 180
+      - name: Recover original output or available failure evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v82-out" "$RUNNER_TEMP/v82-sealed"
+          status="$(kaggle kernels status "$V82_KERNEL")"
+          printf '%s\n' "$status"
+          if [[ "$status" != *"COMPLETE"* && "$status" != *"ERROR"* ]]; then
+            echo V82_PENDING_EXISTING_NO_RESUBMIT
+            exit 3
+          fi
+          kaggle kernels output "$V82_KERNEL" -p "$RUNNER_TEMP/v82-out" --file-pattern '^(v82_fox_wan_pilot[.]mp4|v82_fox_wan_pilot[.]receipt[.]json|v82_pilot_receipt[.]json|v82_gpu_metrics[.]jsonl|v82_contact_sheet[.]jpg|v82_comfy[.]log|studio-v82-wan-pilot-47423744437[.]log)$' --page-size 200
+          python - <<'PY'
+          import hashlib,io,json,os,subprocess,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=Path(os.environ["RUNNER_TEMP"]);d=root/"v82-out"
+          qpath=d/"v82_pilot_receipt.json";p=d/"v82_fox_wan_pilot.mp4"
+          q=json.loads(qpath.read_text()) if qpath.is_file() else {}
+          print("V82_READBACK_STAGE",json.dumps({k:q.get(k) for k in ("stage","failed_at","error_class","attempts","inference_performed","gpu","weights_verified","elapsed_s","qc","video","clip_sha256")}))
+          valid=False
+          if p.is_file() and q.get("inference_performed"):
+              assert q.get("reference_sha256")=="92a8b53d6c6186942ebefc9fbb6607438d07fbebd07a64a91af2594753db275e"
+              assert q.get("clip_sha256")==hashlib.sha256(p.read_bytes()).hexdigest()
+              v=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-count_frames","-show_entries","stream=width,height,avg_frame_rate,nb_read_frames,duration","-of","json",str(p)]))["streams"][0]
+              subprocess.run(["ffmpeg","-v","error","-xerror","-i",str(p),"-f","null","-"],check=True,timeout=120)
+              valid=(v["width"],v["height"],v["nb_read_frames"],v["avg_frame_rate"])==(576,1024,"49","24/1") and q.get("stage")=="PILOT_TECHNICAL_PASS_OWNER_REVIEW_REQUIRED" and q.get("weights_verified") is True
+              print("V82_INDEPENDENT_DECODE",json.dumps({"video":v,"sha256":q["clip_sha256"],"technical_pass":valid}))
+          files=[x for x in d.iterdir() if x.is_file() and x.stat().st_size<=100*1024**2]
+          assert files
+          buf=io.BytesIO()
+          with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
+              for f in files:z.write(f,f.name)
+          public=serialization.load_pem_public_key(b"""-----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0nPFXybazeu8TUKdmLki
+          0ttFPZX6/B+1KzBmkKskiAV2NFdAdUFNo44RR+CWt5n8jsHFPfDbSdz1lydrW69p
+          A2p8xqgeVF8hy2zzqGd71Mwn0R81rJTvx+eQt5FR9iDTocpXKoMKeRwPLUWFroBT
+          9Xs4h1tZCFXZC4XkDwi5Tzb43dC5x2s0OFfnn20c9KtwfJywlNhIrNBka1FyvKY6
+          1ju6DXmf4G3rhhMhSqtmVb7zYDekVkPY39OYwBIIxjONIqHC3cOqX7EnXeQsggfK
+          q/m9hxg1r99kNLbvtN5LBbp+kWZN7zQqqiBq9M0upx+wH4Y15Ldhx+4w3gqcZIJs
+          a95G1rNnIC3YMN3J1R0sR7m1bSt2YvmtXM6OyvOdHDUGGsaoiFlUmejjf6d1DQG1
+          8+tEFqxesLRqdgsUg+4xIuoYqQvcBNptzCLVKlYSJ7KFb0m/6V+4ItH+ZHwyVgsP
+          BlKuQ//EPjhe+l/5lcOVkl5l7JHlTt3dHa6KghOKJvL5AgMBAAE=
+          -----END PUBLIC KEY-----""")
+          key=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          sealed=nonce+AESGCM(key).encrypt(nonce,buf.getvalue(),b"TWS-V82-PILOT")
+          dest=root/"v82-sealed";(dest/"wrapped_key.bin").write_bytes(wrapped);(dest/"sealed.bin").write_bytes(sealed)
+          print("V82_SEALED_EVIDENCE",json.dumps({"sha256":hashlib.sha256(sealed).hexdigest(),"technical_pass":valid,"file_count":len(files),"published":False}))
+          PY
+      - name: Upload encrypted evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v82-encrypted-pilot-transport
+          path: ${{ runner.temp }}/v82-sealed/*
+          retention-days: 1
+          if-no-files-found: warn
+      - name: Remove runner private files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/v82-out" "$RUNNER_TEMP/v82-sealed"
