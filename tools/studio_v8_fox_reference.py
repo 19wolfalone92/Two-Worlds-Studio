@@ -81,8 +81,25 @@ def main():
                 if q.stat().st_size!=item["bytes"] or sha(q)!=item["sha256"]:raise RuntimeError("CACHE_COPY_MISMATCH")
             state["cache_manifest"]=manifest
             state["cache_reused"]=True
-            state["model_revision"]="prior_cache_unpinned"
-            # Cache without upstream revision evidence is not silently described as pinned.
+            info=HfApi().model_info(MODEL,revision=REVISION,files_metadata=True)
+            official={x.rfilename:x for x in info.siblings if x.rfilename=="model_index.json" or x.rfilename.split("/")[0] in {"transformer","text_encoder","vae","scheduler","tokenizer"}}
+            for name,meta in official.items():
+                q=target/name
+                if not q.is_file():raise RuntimeError("CACHE_OFFICIAL_FILE_MISSING")
+                lfs=getattr(meta,"lfs",None)
+                expected=getattr(lfs,"sha256",None) if lfs is not None else None
+                if expected:
+                    if sha(q)!=expected:raise RuntimeError("CACHE_UPSTREAM_SHA_MISMATCH")
+                else:
+                    blob=getattr(meta,"blob_id",None)
+                    if not blob:raise RuntimeError("CACHE_UPSTREAM_HASH_UNAVAILABLE")
+                    h=hashlib.sha1()
+                    h.update(("blob "+str(q.stat().st_size)+"\0").encode())
+                    with q.open("rb") as stream:
+                        while data:=stream.read(8*1024**2):h.update(data)
+                    if h.hexdigest()!=blob:raise RuntimeError("CACHE_UPSTREAM_BLOB_MISMATCH")
+            state["model_revision"]=info.sha
+            state["cache_upstream_verified"]=True
             model_path=str(target)
         else:
             revision=HfApi().model_info(MODEL,revision=REVISION).sha
