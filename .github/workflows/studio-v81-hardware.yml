@@ -1,0 +1,121 @@
+name: Studio V8.1 - bounded hardware only free GPU probe
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v81-hardware.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  hardware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2"
+      - name: Require actual free allowance before a single hardware-only job
+        run: |
+          python - <<'PY'
+          import contextlib,io,json,re,datetime,os
+          def duration(v):
+              if isinstance(v,datetime.timedelta):return v.total_seconds()/3600
+              if isinstance(v,dict) and set(v)<= {"seconds","nanos"}:return (float(v.get("seconds",0))+float(v.get("nanos",0))/1e9)/3600
+              if not isinstance(v,str):return None
+              v=v.strip()
+              m=re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)",v,re.I)
+              if m:
+                  x=float(m[1]);u=m[2].lower();return x if u.startswith("h") else x/60 if u.startswith("m") else x/3600
+              m=re.fullmatch(r"(\d+):(\d{2}):(\d{2}(?:\.\d+)?)",v)
+              if m:return float(m[1])+float(m[2])/60+float(m[3])/3600
+              m=re.fullmatch(r"PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?",v,re.I)
+              if m and any(m.groups()):return float(m[1] or 0)+float(m[2] or 0)/60+float(m[3] or 0)/3600
+              parts=re.findall(r"(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)",v,re.I)
+              if parts and re.fullmatch(r"(?:\s*\d+(?:\.\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\s*)+",v,re.I):
+                  return sum(duration(n+u) for n,u in parts)
+              return None
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              from kaggle.api.kaggle_api_extended import KaggleApi
+              api=KaggleApi();api.authenticate();data=api.quota_view().to_dict()
+          rows=[]
+          def visit(obj,path=""):
+              if isinstance(obj,dict):
+                  if "gpu" in path.lower() and any(k in obj for k in ("timeUsed","totalTimeAllowed")):
+                      rows.append((obj.get("timeUsed"),obj.get("totalTimeAllowed")))
+                  for k,v in obj.items():visit(v,path+"/"+k)
+              elif isinstance(obj,list):
+                  for v in obj:visit(v,path)
+          visit(data)
+          assert len(rows)==1
+          used,total=map(duration,rows[0])
+          safe={"used_hours":used,"total_hours":total,"remaining_hours":None,"gpu_submit_allowed":False}
+          if used is not None and total is not None and 0<=used<=total:
+              safe["remaining_hours"]=round(total-used,6)
+              safe["gpu_submit_allowed"]=total-used>=0.25
+          else:
+              v=rows[0][0]
+              if isinstance(v,str):
+                  # Only expose an exact, small, non-secret numeric duration literal.
+                  safe["unmapped_duration_length"]=len(v)
+                  if re.fullmatch(r"[0-9.,: +\-PTHMSDpthmsd]{1,40}",v):safe["unmapped_duration_literal"]=v
+          print("V81_GPU_QUOTA_GATE",json.dumps(safe))
+          if not safe["gpu_submit_allowed"]:raise SystemExit("QUOTA_NOT_VERIFIED_OR_INSUFFICIENT")
+          PY
+      - name: Prepare one private hardware measurement, no model or reference
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          slug="studio-v81-hw-"+os.environ["GITHUB_RUN_ID"]
+          d=Path(os.environ["RUNNER_TEMP"])/"hw";d.mkdir()
+          (d/"kernel_main.py").write_text('''import json,os,shutil,subprocess
+          from pathlib import Path
+          import torch
+          assert torch.cuda.is_available()
+          devices=[]
+          for i in range(torch.cuda.device_count()):
+              free,total=torch.cuda.mem_get_info(i)
+              p=torch.cuda.get_device_properties(i)
+              devices.append({"index":i,"name":p.name,"total_bytes":total,"free_bytes":free,"capability":list(torch.cuda.get_device_capability(i))})
+          report={"devices":devices,"ram_bytes":os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE"),"working_disk_free_bytes":shutil.disk_usage("/kaggle/working").free,"temp_disk_free_bytes":shutil.disk_usage("/kaggle/temp").free,"torch":torch.__version__,"neural_inference":False,"published":False}
+          Path("/kaggle/working/v81_hardware.json").write_text(json.dumps(report,sort_keys=True))
+          print("V81_HARDWARE_ONLY",json.dumps(report))
+          ''')
+          meta={"id":"wolf19loner92/"+slug,"title":slug,"code_file":"kernel_main.py","language":"python","kernel_type":"script","is_private":"true","enable_gpu":"true","enable_internet":"false","machine_shape":"NvidiaTeslaT4","dataset_sources":[],"competition_sources":[],"kernel_sources":[],"model_sources":[]}
+          compile((d/"kernel_main.py").read_text(),"kernel_main.py","exec")
+          (d/"kernel-metadata.json").write_text(json.dumps(meta))
+          with open(os.environ["GITHUB_ENV"],"a") as f:f.write("V81_HW_KERNEL="+meta["id"]+"\n")
+          PY
+      - name: Submit once and check this job only
+        run: |
+          set -euo pipefail
+          kaggle kernels push -p "$RUNNER_TEMP/hw" --timeout 300 --accelerator NvidiaTeslaT4
+          echo V81_HARDWARE_SUBMISSION_ACCEPTED
+          for n in 1 2 3 4 5; do
+            status="$(kaggle kernels status "$V81_HW_KERNEL")"
+            if [[ "$status" == *"KernelWorkerStatus.COMPLETE"* ]]; then
+              mkdir -p "$RUNNER_TEMP/hwout"
+              kaggle kernels output "$V81_HW_KERNEL" -p "$RUNNER_TEMP/hwout" --file-pattern '^v81_hardware[.]json$'
+              python - <<'PY'
+          import json,os
+          from pathlib import Path
+          d=json.loads((Path(os.environ["RUNNER_TEMP"])/"hwout/v81_hardware.json").read_text())
+          assert d["devices"] and not d["neural_inference"]
+          assert all(0<x["free_bytes"]<=x["total_bytes"] for x in d["devices"])
+          print("V81_HARDWARE_VERIFIED",json.dumps(d,sort_keys=True))
+          PY
+              exit 0
+            fi
+            if [[ "$status" == *"ERROR"* || "$status" == *"CANCEL"* ]]; then exit 2; fi
+            sleep 60
+          done
+          echo V81_HARDWARE_PENDING_NO_INFERENCE
+          exit 3
+      - name: Clean local temporary data
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/hw" "$RUNNER_TEMP/hwout"
