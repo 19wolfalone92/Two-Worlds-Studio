@@ -1,0 +1,86 @@
+name: Studio V8 - single redacted Kaggle quota forensic
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v8-kaggle-diagnostic.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install official CLI without GPU
+        run: python -m pip install -q "kaggle>=2.2.4"
+      - name: Single bounded quota diagnostic (no raw stdout or stderr)
+        shell: bash
+        run: |
+          python - <<'PY'
+          import contextlib, importlib.metadata as md, io, json, os, re, sys
+          from studio.kaggle_api_limits import parse_compute_quota
+          record = {"gpu_submitted":False, "published":False, "quota_requests":0}
+          for package in ("kaggle", "kagglesdk"):
+              try: record[package] = md.version(package)
+              except md.PackageNotFoundError: record[package] = "not_installed"
+          if not os.environ.get("KAGGLE_API_TOKEN"):
+              record["status"]="missing_token"
+              print(json.dumps(record)); sys.exit(2)
+          out,err=io.StringIO(),io.StringIO()
+          try:
+              with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                  from kaggle.api.kaggle_api_extended import KaggleApi
+                  api=KaggleApi()
+                  api.authenticate()
+                  record["quota_requests"]=1
+                  response=api.quota_view()
+              # SDK typed response: serialize into JSON only within the runner.
+              # Never print arbitrary response bodies.
+              import datetime
+              def scalar(value):
+                  if isinstance(value,datetime.timedelta): return value.total_seconds()/3600
+                  return value
+              data = response.to_dict()
+              def safe_rows(obj, path=()):
+                  rows=[]
+                  if isinstance(obj,dict):
+                      for key,val in obj.items():
+                          rows+=safe_rows(val,path+(str(key),))
+                      numeric={}
+                      for key,val in obj.items():
+                          if key.lower() in {"timeused","totaltimeallowed","time_used","total_time_allowed","remaining","used","total"}:
+                              if isinstance(val,str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?s",val):
+                                  numeric[key]=float(val[:-1])/3600
+                              elif isinstance(val,datetime.timedelta):
+                                  numeric[key]=scalar(val)
+                      if numeric:
+                          resource=next((x for x in ("GPU","TPU") if x.lower() in " ".join(path).lower()),"UNKNOWN")
+                          rows.append({"resource":resource,"hours":numeric})
+                  elif isinstance(obj,list):
+                      for val in obj: rows+=safe_rows(val,path)
+                  return rows
+              record["status"]="authenticated_quota_endpoint_returned"
+              record["hours"]=safe_rows(data)
+              if not record["hours"]: record["status"]="quota_response_schema_unmapped"
+          except BaseException as exc:
+              text=(str(exc)+" "+out.getvalue()+" "+err.getvalue())[:64000].lower()
+              signals={
+                  "http_429":bool(re.search(r"\b429\b|too many requests|rate limit",text)),
+                  "http_401":bool(re.search(r"\b401\b|unauthorized|authentication required|invalid token",text)),
+                  "http_403":bool(re.search(r"\b403\b|forbidden",text)),
+                  "duration_unpack": "not enough values to unpack" in text,
+                  "network":bool(re.search(r"connection|timed out|dns|name resolution",text)),
+                  "sdk_attribute":isinstance(exc,AttributeError)
+              }
+              record.update(status="quota_diagnostic_failed",exception_class=type(exc).__name__,signals=signals)
+          print("STUDIO_V8_QUOTA_FORENSIC",json.dumps(record,sort_keys=True))
+          sys.exit(0 if record["status"]=="authenticated_quota_endpoint_returned" else 2)
+          PY
