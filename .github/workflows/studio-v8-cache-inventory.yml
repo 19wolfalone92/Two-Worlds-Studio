@@ -28,14 +28,15 @@ jobs:
               with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
                   from kaggle.api.kaggle_api_extended import KaggleApi
                   api=KaggleApi();api.authenticate()
-                  entries=api.kernels_list(mine=True,page_size=100)
+                  entries=api.kernels_list(mine=True,search="two-worlds",page_size=100)
               result["listed"]=len(entries)
+              result["search"]="two-worlds"
               for entry in entries:
                   ref=str(getattr(entry,"ref","") or "")
                   status=str(getattr(entry,"status",getattr(entry,"last_run_status","UNKNOWN")) or "UNKNOWN").upper()
                   if any(k in status for k in ("RUNNING","QUEUED","INITIALIZ","PENDING","STARTING")):result["active_count"]+=1
                   if not any(k in status for k in ("RUNNING","QUEUED","INITIALIZ","PENDING","STARTING","COMPLETE","ERROR","CANCEL")):result["unknown_count"]+=1
-                  if re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+",ref) and re.search(r"model|cache|weights|flux|bootstrap",ref,re.I):
+                  if re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+",ref) and re.search(r"two-worlds",ref,re.I):
                       # Only relevant model/cache kernel identifiers, never media.
                       result["candidates"].append({"ref":ref,"status":status if re.fullmatch(r"[A-Z0-9_. -]{1,60}",status) else "UNKNOWN"})
               result["status"]="INVENTORY_RETURNED"
