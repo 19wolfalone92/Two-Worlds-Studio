@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install official CLI without GPU
-        run: python -m pip install -q "kaggle>=2.2.4"
+        run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2"
       - name: Single bounded quota diagnostic (no raw stdout or stderr)
         shell: bash
         run: |
@@ -81,6 +81,8 @@ jobs:
                   "sdk_attribute":isinstance(exc,AttributeError)
               }
               record.update(status="quota_diagnostic_failed",exception_class=type(exc).__name__,signals=signals)
+              if isinstance(exc,ModuleNotFoundError) and re.fullmatch(r"[a-zA-Z0-9_.]{1,80}",exc.name or ""):
+                  record["missing_module"]=exc.name
           print("STUDIO_V8_QUOTA_FORENSIC",json.dumps(record,sort_keys=True))
           sys.exit(0 if record["status"]=="authenticated_quota_endpoint_returned" else 2)
           PY
