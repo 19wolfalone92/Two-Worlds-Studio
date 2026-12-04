@@ -6,7 +6,6 @@ TEMP=Path("/kaggle/temp/v82_wan")
 COMFY=TEMP/"ComfyUI"
 REF_SHA="92a8b53d6c6186942ebefc9fbb6607438d07fbebd07a64a91af2594753db275e"
 PLAN_B64="__V82_PLAN__"
-REF_B64="__V82_REF__"
 SOURCE_B64="__V82_SOURCE__"
 COMFY_REV="66c6fd4c0416e0db7b2d86df626ee7fb5b6b0d68"
 os.environ["CUDA_VISIBLE_DEVICES"]="0"
@@ -45,7 +44,9 @@ def main():
         plan=json.loads(base64.b64decode(PLAN_B64));p=plan["pilot"]
         assert plan["reference"]["owner_approved"] and plan["reference"]["sha256"]==REF_SHA
         assert (p["native_width"],p["native_height"],p["native_frames"],p["fps"],p["steps"],p["seed"])==(576,1024,49,24,20,20261205)
-        reference=TEMP/"v8_fox_reference.png";reference.write_bytes(base64.b64decode(REF_B64))
+        matches=[x for x in Path("/kaggle/input").rglob("v8_fox_reference.png") if x.is_file() and x.stat().st_size==1061081 and digest(x)==REF_SHA]
+        if len(matches)!=1:raise RuntimeError("APPROVED_REFERENCE_MOUNT_MISSING_OR_AMBIGUOUS")
+        reference=TEMP/"v8_fox_reference.png";shutil.copyfile(matches[0],reference)
         assert reference.stat().st_size==1061081 and digest(reference)==REF_SHA
         src=TEMP/"studio_src";src.mkdir()
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(SOURCE_B64))) as z:
