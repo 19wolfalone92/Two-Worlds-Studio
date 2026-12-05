@@ -1,0 +1,161 @@
+name: Studio V8.3 - one authorized split Wan pilot
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v83-split-pilot.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 145
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install controller dependencies
+        run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" "Pillow>=10,<12" cryptography
+      - name: Verify typed quota, one consumed previous attempt and no retry duplicate
+        run: |
+          python - <<'PY'
+          import contextlib,io,json,re,subprocess
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();q=api.quota_view()
+              rows=api.kernels_list(mine=True,search="studio-v8",page_size=100)
+          assert len(rows)<100
+          refs=[str(getattr(x,"ref","")) for x in rows if re.fullmatch(r"wolf19loner92/studio-v8[23]-wan-pilot-[0-9]+",str(getattr(x,"ref","")))]
+          assert refs==["wolf19loner92/studio-v82-wan-pilot-47423744437"],"RETRY_ALREADY_EXISTS_OR_PREVIOUS_MISSING"
+          p=subprocess.run(["kaggle","kernels","status",refs[0]],capture_output=True,text=True,timeout=60,check=True)
+          assert re.search(r"KernelWorkerStatus\.ERROR\b",p.stdout)
+          total=q.gpu_quota.total_time_allowed.total_seconds()/3600
+          used=q.gpu_quota.time_used.total_seconds()/3600
+          assert 0<=used<=total and total-used>=2.5
+          print("V83_QUOTA_DUPLICATE_GATE",json.dumps({"remaining_hours":total-used,"previous":"ERROR","existing_retry_count":0,"owner_retry_authorized":True}))
+          PY
+      - name: Recover exact approved reference and decrypt exact private CPU-tested patch
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v83-ref" "$RUNNER_TEMP/v83-key" "$RUNNER_TEMP/v83-worker"
+          kaggle kernels output wolf19loner92/studio-v8-fox-reference-47362030162/1 -p "$RUNNER_TEMP/v83-ref" --file-pattern '^(v8_fox_reference[.]png|v8_reference_receipt[.]json)$' --page-size 200
+          kaggle datasets download -d wolf19loner92/studio-v83-private-staging-47495155479 -p "$RUNNER_TEMP/v83-key" --unzip > /dev/null
+          python - <<'PY'
+          import base64,contextlib,hashlib,io,json,lzma,os,subprocess,zipfile
+          from pathlib import Path
+          from PIL import Image
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          from studio.comfy_neural import wan22_workflow
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          root=Path(os.environ["RUNNER_TEMP"]);d=root/"v83-worker";ref=root/"v83-ref/v8_fox_reference.png"
+          refsha="92a8b53d6c6186942ebefc9fbb6607438d07fbebd07a64a91af2594753db275e"
+          assert ref.stat().st_size==1061081 and sha(ref.read_bytes())==refsha
+          assert sha((root/"v83-ref/v8_reference_receipt.json").read_bytes())=="f4d3220ea4d6136669b288d50bd0c4805b21911f90b856f0a2d3582bf29a88f8"
+          with Image.open(ref) as im:assert im.size==(576,1024);im.load()
+          ds="wolf19loner92/studio-v83-private-staging-47495155479"
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();rows=api.dataset_list(mine=True,search="studio-v83-private-staging-47495155479")
+          m=[x for x in rows if getattr(x,"ref",None)==ds]
+          assert len(m)==1 and (getattr(m[0],"is_private",None) is True or m[0].to_dict().get("isPrivate") is True)
+          key=serialization.load_pem_private_key((root/"v83-key/transport_private.pem").read_bytes(),password=None)
+          pub=key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+          assert sha(pub)=="86b220fc3cfcfde55a0cd522068f42e1641fb83b95843fb9e72321dcc809fe1d"
+          enc=base64.b64decode(Path("ops/v83_encrypted_patch.b64").read_text(),validate=True)
+          assert sha(enc)=="95a5453b8a335b4a2e935a256f13f3a5c5da6aacf99dca7d5eb97a41682a642a"
+          aes=key.decrypt(enc[:384],padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          raw=lzma.decompress(AESGCM(aes).decrypt(enc[384:396],enc[396:],b"TWS-V83-PATCH-REV8"))
+          assert sha(raw)=="9e594bffdca32dfcc2866a96428fad47665495348b5ff6c686c2ef8acb82791c"
+          files=json.loads(raw)
+          expected={"patched_worker.py":"a71af83594f1eb45813d48ed51ae05e6627e9afe93ac083b1446416fc5336daf","wan_split_recovery.py":"09a60d30065a8e126a113c08d843c5b74a205b9507f9a3784db0069ae444f894","wan_worker_adapter.py":"bd7ef9dfd35f9bd79d1e5faa53bbae4abb0fca2924dbb43c884a482cc34a1a44"}
+          assert set(files)==set(expected)
+          for n,s in files.items():
+              assert sha(s.encode())==expected[n]
+              compile(s,n,"exec")
+          assert subprocess.check_output(["git","hash-object","tools/studio_v82_wan_pilot.py"],text=True).strip()=="edc884fd211514d147954624edbc205b902e7ad6"
+          plan=json.loads(Path("ops/studio_v81_wan_pilot_plan.json").read_text())
+          p=plan["pilot"]
+          assert plan["reference"]["owner_approved"] and plan["reference"]["sha256"]==refsha
+          assert (p["native_width"],p["native_height"],p["native_frames"],p["fps"],p["steps"],p["seed"])==(576,1024,49,24,20,20261205)
+          graph=wan22_workflow("v8_fox_reference.png",p["prompt"],p["seed"],width=576,height=1024,frames=49,steps=20)
+          assert sha(json.dumps(graph,sort_keys=True).encode())==p["graph_sha256"]
+          p["retry_authorization"]={"scope":"OWNER_AUTHORIZED_NEW_WAN_ATTEMPT","previous_kernel":"wolf19loner92/studio-v82-wan-pilot-47423744437","reference_sha256":refsha}
+          buf=io.BytesIO()
+          with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
+              for n in ("studio/__init__.py","studio/comfy_neural.py","studio/release_gate.py","studio/video_ai_plan.py"):
+                  f=Path(n);assert f.is_file() and not f.is_symlink();z.write(f,n)
+              for n in ("wan_split_recovery.py","wan_worker_adapter.py"):z.writestr("studio/"+n,files[n])
+          worker=files["patched_worker.py"]
+          for token,blob in [("__V82_PLAN__",json.dumps(plan).encode()),("__V82_SOURCE__",buf.getvalue())]:
+              assert worker.count(token)==1;worker=worker.replace(token,base64.b64encode(blob).decode())
+          assert len(worker.encode())<250000
+          compile(worker,"kernel_main.py","exec")
+          (d/"kernel_main.py").write_text(worker)
+          slug="studio-v83-wan-pilot-"+os.environ["GITHUB_RUN_ID"]
+          meta={"id":"wolf19loner92/"+slug,"title":slug,"code_file":"kernel_main.py","language":"python","kernel_type":"script","is_private":"true","enable_gpu":"true","enable_internet":"true","machine_shape":"NvidiaTeslaT4","dataset_sources":[],"competition_sources":[],"kernel_sources":["wolf19loner92/studio-v8-fox-reference-47362030162"],"model_sources":[]}
+          (d/"kernel-metadata.json").write_text(json.dumps(meta))
+          with open(os.environ["GITHUB_ENV"],"a") as f:f.write("V83_KERNEL="+meta["id"]+"\n")
+          print("V83_EXACT_PATCH_AND_REFERENCE_VERIFIED",json.dumps({"patch_hashes":expected,"reference_sha256":refsha,"private":True,"gpu_submitted":False}))
+          print("V83_PRIVATE_KERNEL",meta["id"])
+          PY
+          rm -rf "$RUNNER_TEMP/v83-key"
+      - name: Submit exactly one private free GPU diagnostic pilot
+        run: |
+          set -euo pipefail
+          kaggle kernels push -p "$RUNNER_TEMP/v83-worker" --timeout 7200 --accelerator NvidiaTeslaT4
+          echo V83_GPU_SUBMISSION_ACCEPTED
+      - name: Bounded read-only polling of accepted kernel
+        run: |
+          python - <<'PY'
+          import os,re,subprocess,time
+          kernel=os.environ["V83_KERNEL"];deadline=time.monotonic()+7200;last=None
+          while time.monotonic()<deadline:
+              p=subprocess.run(["kaggle","kernels","status",kernel],capture_output=True,text=True,timeout=60,check=True)
+              m=re.search(r"KernelWorkerStatus\.([A-Z_]+)",p.stdout);assert m
+              state=m[1]
+              if state!=last:print("V83_KAGGLE_STATE",state,flush=True);last=state
+              if state=="COMPLETE":break
+              if state in ("ERROR","CANCELLED","CANCEL_ACKNOWLEDGED","CANCEL_REQUESTED"):raise RuntimeError("TERMINAL_"+state)
+              assert state in ("QUEUED","RUNNING","NEW_SCRIPT")
+              time.sleep(120)
+          else:raise TimeoutError("POLL_DEADLINE_NO_RESUBMIT")
+          PY
+      - name: Inspect exact outputs and independently decode available private video
+        if: always() && env.V83_KERNEL != ''
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v83-out"
+          status="$(kaggle kernels status "$V83_KERNEL")"
+          if [[ "$status" != *"COMPLETE"* && "$status" != *"ERROR"* ]]; then
+            echo V83_NONTERMINAL_OR_UNAVAILABLE_NO_RESUBMIT
+            exit 3
+          fi
+          kaggle kernels output "$V83_KERNEL/1" -p "$RUNNER_TEMP/v83-out" --file-pattern '^(v82_pilot_receipt[.]json|v82_fox_wan_pilot[.]mp4|v82_gpu_metrics[.]jsonl|v82_contact_sheet[.]jpg|v83_comfy_(sample|decode)[.]log|v83_recovery/.*)$' --page-size 200
+          python - <<'PY'
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          d=Path(os.environ["RUNNER_TEMP"])/"v83-out";qpath=d/"v82_pilot_receipt.json";p=d/"v82_fox_wan_pilot.mp4"
+          q=json.loads(qpath.read_text()) if qpath.is_file() else {}
+          print("V83_READBACK",json.dumps({k:q.get(k) for k in ("stage","failed_at","error_class","attempts","inference_performed","gpu","weights_verified","elapsed_s","qc","video","clip_sha256","split_stage_journal")}))
+          print("V83_OUTPUT_INVENTORY",json.dumps([{"name":str(f.relative_to(d)),"bytes":f.stat().st_size,"sha256":hashlib.file_digest(f.open("rb"),"sha256").hexdigest()} for f in sorted(d.rglob("*")) if f.is_file()]))
+          if p.is_file():
+              digest=hashlib.sha256(p.read_bytes()).hexdigest()
+              assert q.get("reference_sha256")=="92a8b53d6c6186942ebefc9fbb6607438d07fbebd07a64a91af2594753db275e"
+              assert q.get("clip_sha256")==digest
+              v=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-count_frames","-show_entries","stream=width,height,avg_frame_rate,nb_read_frames,duration","-of","json",str(p)]))["streams"][0]
+              subprocess.run(["ffmpeg","-v","error","-xerror","-i",str(p),"-f","null","-"],check=True,timeout=120)
+              ok=(v["width"],v["height"],v["nb_read_frames"],v["avg_frame_rate"])==(576,1024,"49","24/1") and q.get("stage")=="PILOT_TECHNICAL_PASS_OWNER_REVIEW_REQUIRED" and q.get("weights_verified") is True
+              print("V83_INDEPENDENT_DECODE",json.dumps({"video":v,"sha256":digest,"technical_pass":ok,"owner_pilot_approved":False}))
+          PY
+      - name: Remove runner private files; retain original private Kaggle outputs
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/v83-ref" "$RUNNER_TEMP/v83-key" "$RUNNER_TEMP/v83-worker" "$RUNNER_TEMP/v83-out"
