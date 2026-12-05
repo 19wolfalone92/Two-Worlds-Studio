@@ -1,0 +1,169 @@
+name: Studio V8.5 bounded saved-latent CPU crop comparison
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v85-cpu-crop.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: studio-v85-cpu-crop-one
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      V85_ROOT: ${{ runner.temp }}/v85-private
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Confirm resources and private input
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$V85_ROOT/key" "$V85_ROOT/results" "$V85_ROOT/sealed"
+          python - <<'PY'
+          import json,os,shutil
+          from pathlib import Path
+          d={}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              if line.startswith(("MemTotal:","MemAvailable:")):
+                  k,v=line.split(":",1);d[k]=int(v.split()[0])*1024
+          assert d["MemAvailable"]>=12*1024**3 and os.cpu_count()>=4
+          assert shutil.disk_usage(os.environ["V85_ROOT"]).free>=12*1024**3
+          print("V85_CPU_GATE",json.dumps(d))
+          PY
+          python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+          kaggle datasets download -d wolf19loner92/studio-v83-private-staging-47495155479 -p "$V85_ROOT/key" --unzip >/dev/null
+          python - <<'PY'
+          import base64,contextlib,hashlib,io,json,os,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          root=Path(os.environ["V85_ROOT"])
+          ds="wolf19loner92/studio-v83-private-staging-47495155479"
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();rows=api.dataset_list(mine=True,search="studio-v83-private-staging-47495155479")
+          m=[x for x in rows if getattr(x,"ref",None)==ds]
+          assert len(m)==1 and (getattr(m[0],"is_private",None) is True or m[0].to_dict().get("isPrivate") is True)
+          key=serialization.load_pem_private_key((root/"key/transport_private.pem").read_bytes(),password=None)
+          assert sha(key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo))=="86b220fc3cfcfde55a0cd522068f42e1641fb83b95843fb9e72321dcc809fe1d"
+          enc=base64.b64decode(Path("ops/v85_cpu_crop_encrypted.b64").read_text(),validate=True)
+          assert sha(enc)=="34dd3761566e03ba5595bfffd53beb9c1c96da936336073e3db57189e85b2015"
+          aes=key.decrypt(enc[:384],padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          raw=AESGCM(aes).decrypt(enc[384:396],enc[396:],b"TWS-V85-CPU-CROP")
+          assert sha(raw)=="2155bfac4f48aa4864c6cd02aa0a0773c56f9496c971f089df2af808cabd5272"
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert set(z.namelist())=={"vae_crop_cpu.py","latent_crop.npy","crop_manifest.json","return_public.pem","contract.json"}
+              assert z.testzip() is None
+              z.extractall(root)
+          assert sha((root/"vae_crop_cpu.py").read_bytes())=="cd3a73421ad9f94bd1f1c4e560f56ca52370ea07f838a9f134586f188d3986ba"
+          assert sha((root/"latent_crop.npy").read_bytes())=="da9ab0152a59ed95f305c0097ca5f68007ac1473c7ebb963fae3e139be963dcb"
+          print("V85_PRIVATE_CROP_VERIFIED_NO_FULL_ORIGINAL_DOWNLOAD")
+          PY
+          rm -rf "$V85_ROOT/key"
+      - name: Install exact public VAE runtime on CPU
+        run: |
+          set -euo pipefail
+          git init "$V85_ROOT/ComfyUI"
+          git -C "$V85_ROOT/ComfyUI" fetch --depth 1 https://github.com/Comfy-Org/ComfyUI.git 66c6fd4c0416e0db7b2d86df626ee7fb5b6b0d68
+          git -C "$V85_ROOT/ComfyUI" checkout --detach FETCH_HEAD
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.11.0+cpu" torchvision
+          python -m pip install -q -r "$V85_ROOT/ComfyUI/requirements.txt" huggingface_hub
+          python - <<'PY'
+          import torch
+          assert torch.__version__=="2.11.0+cpu" and not torch.cuda.is_available()
+          print("V85_CPU_RUNTIME",torch.__version__)
+          PY
+      - name: Stage only pinned VAE weights and verify
+        run: |
+          python - <<'PY'
+          import os,hashlib,shutil
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          p=Path(hf_hub_download(repo_id="Comfy-Org/Wan_2.2_ComfyUI_Repackaged",filename="split_files/vae/wan2.2_vae.safetensors",revision="5df3a4a3ed0628002308022198249dbbbd045d09"))
+          with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+          assert p.stat().st_size==1409400960
+          target=Path(os.environ["V85_ROOT"])/"ComfyUI/models/vae/wan2.2_vae.safetensors";target.parent.mkdir(parents=True,exist_ok=True)
+          target.symlink_to(p)
+          print("V85_VAE_HASH_MATCH")
+          PY
+      - name: Execute exactly two partial decodes with resource watchdog
+        run: |
+          python - <<'PY'
+          import json,os,signal,subprocess,time
+          from pathlib import Path
+          root=Path(os.environ["V85_ROOT"]);results=root/"results"
+          def available():
+              for line in Path("/proc/meminfo").read_text().splitlines():
+                  if line.startswith("MemAvailable:"):return int(line.split()[1])*1024
+          def rss(pid):
+              try:
+                  for line in Path("/proc") .joinpath(str(pid),"status").read_text().splitlines():
+                      if line.startswith("VmRSS:"):return int(line.split()[1])*1024
+              except FileNotFoundError:pass
+              return 0
+          assert available()>=10*1024**3
+          t=time.monotonic();reason=None
+          with (results/"worker.log").open("wb") as log,(results/"watchdog.jsonl").open("w") as w:
+              p=subprocess.Popen(["python",str(root/"vae_crop_cpu.py")],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+              while p.poll() is None:
+                  a=available();r=rss(p.pid);elapsed=time.monotonic()-t
+                  w.write(json.dumps({"elapsed_s":elapsed,"available_bytes":a,"rss_bytes":r})+"\n");w.flush()
+                  if a<2.5*1024**3 or r>11*1024**3:reason="MEMORY_SAFETY_STOP"
+                  if elapsed>780:reason="TIME_BUDGET_STOP"
+                  if reason:
+                      os.killpg(p.pid,signal.SIGTERM)
+                      try:p.wait(timeout=10)
+                      except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.wait()
+                      break
+                  time.sleep(2)
+              rc=p.wait()
+          (results/"watchdog_result.json").write_text(json.dumps({"exit":rc,"reason":reason,"elapsed_s":time.monotonic()-t}))
+          receipt=results/"receipt.json"
+          stage=json.loads(receipt.read_text()).get("status") if receipt.exists() else None
+          print("V85_CROP_EXIT",json.dumps({"exit":rc,"reason":reason,"stage":stage,"gpu":False}))
+          if rc:raise SystemExit(1)
+          PY
+      - name: Seal private experiment outputs even on failure
+        if: always()
+        run: |
+          python - <<'PY'
+          import hashlib,io,json,os,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=Path(os.environ["V85_ROOT"]);results=root/"results"
+          if not (root/"return_public.pem").exists():raise SystemExit(0)
+          files=[f for f in results.iterdir() if f.is_file() and f.stat().st_size<50*1024**2]
+          if not files:raise SystemExit(0)
+          buf=io.BytesIO()
+          with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
+              for f in files:z.write(f,f.name)
+          public=serialization.load_pem_public_key((root/"return_public.pem").read_bytes())
+          k=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          wrapped=public.encrypt(k,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          sealed=nonce+AESGCM(k).encrypt(nonce,buf.getvalue(),b"TWS-V85-CPU-RESULT")
+          out=root/"sealed";(out/"wrapped_key.bin").write_bytes(wrapped);(out/"sealed.bin").write_bytes(sealed)
+          print("V85_SEALED_RESULT",json.dumps({"sha256":hashlib.sha256(sealed).hexdigest(),"files":len(files)}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v85-encrypted-cpu-crop
+          path: ${{ runner.temp }}/v85-private/sealed/*
+          retention-days: 1
+          if-no-files-found: warn
+      - if: always()
+        run: rm -rf "$V85_ROOT"
