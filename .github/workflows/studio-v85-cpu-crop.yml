@@ -18,12 +18,13 @@ jobs:
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
-      V85_ROOT: ${{ runner.temp }}/v85-private
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Initialize private temporary root
+        run: echo "V85_ROOT=$RUNNER_TEMP/v85-private" >> "$GITHUB_ENV"
       - name: Confirm resources and private input
         run: |
           set -euo pipefail
