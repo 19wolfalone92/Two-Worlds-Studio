@@ -1,0 +1,44 @@
+name: Studio V8.3 verify private staging (CPU)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v83-verify-staging.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+      - run: |
+          python - <<'PY'
+          import contextlib,io,json,os,subprocess
+          from pathlib import Path
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          from cryptography.hazmat.primitives import serialization
+          ds="wolf19loner92/studio-v83-private-staging-47495155479"
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate()
+              rows=api.dataset_list(mine=True,search="studio-v83-private-staging-47495155479")
+          match=[x for x in rows if getattr(x,"ref",None)==ds]
+          assert len(match)==1
+          d=match[0].to_dict()
+          privacy={k:v for k,v in d.items() if "private" in k.lower() or "public" in k.lower()}
+          print("V83_PRIVACY_FIELDS",json.dumps(privacy))
+          assert getattr(match[0],"is_private",None) is True or getattr(match[0],"is_public",None) is False or d.get("isPrivate") is True
+          root=Path(os.environ["RUNNER_TEMP"])/"v83-key";root.mkdir(mode=0o700)
+          p=subprocess.run(["kaggle","datasets","download","-d",ds,"-p",str(root),"--unzip"],capture_output=True,timeout=60)
+          assert p.returncode==0
+          key=serialization.load_pem_private_key((root/"transport_private.pem").read_bytes(),password=None)
+          import hashlib
+          pub=key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+          print("V83_PRIVATE_STAGING_VERIFIED",json.dumps({"private":True,"public_key_der_sha256":hashlib.sha256(pub).hexdigest(),"gpu_submitted":False}))
+          PY
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/v83-key"
