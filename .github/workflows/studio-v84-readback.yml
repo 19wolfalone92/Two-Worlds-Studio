@@ -1,0 +1,98 @@
+name: Studio V8.4 exact private output recovery (CPU only)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v84-readback.yml"]
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install and verify CPU tools before retrieval
+        run: |
+          set -euo pipefail
+          if ! command -v ffprobe || ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffprobe -version | head -n 1
+          ffmpeg -version | head -n 1
+          python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+      - name: Download original v1 and seal exact inventory
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v84-original" "$RUNNER_TEMP/v84-sealed"
+          kernel=wolf19loner92/studio-v83-wan-pilot-47495568841
+          status="$(kaggle kernels status "$kernel")"
+          [[ "$status" == *"KernelWorkerStatus.COMPLETE"* ]]
+          kaggle kernels output "$kernel/1" -p "$RUNNER_TEMP/v84-original" --page-size 200
+          python - <<'PY'
+          import hashlib,io,json,os,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=Path(os.environ["RUNNER_TEMP"]);d=root/"v84-original"
+          expected={
+            "studio-v83-wan-pilot-47495568841.log":(3888,"350fc5b6c7543650db10717c367ef96d7f1d850b7990785f1538c3fe0da874a5"),
+            "v82_contact_sheet.jpg":(708151,"afe8cde2244dce6d04d00a26fd63b2aee7f01cb2c646deabcec99769c6fe61e7"),
+            "v82_fox_wan_pilot.mp4":(1953879,"cb09e7407e50826b47b7146f34014429b20675e9d4ba2362d99cc10680c73231"),
+            "v82_gpu_metrics.jsonl":(478653,"bf2b6c6bae7e8252ff78f73e74cf171ceae50f4435e4466f0600bc7e4d3500b0"),
+            "v82_pilot_receipt.json":(4006,"0d68aaa63d1ba7e75e092cfb21946564cd09dacd63cf68c698996afc503c9a8b"),
+            "v83_comfy_decode.log":(6850,"505e63c7be1228b837cd60df466c1c9b861dbb9fe3439f3566dad78e2144bf62"),
+            "v83_comfy_sample.log":(9518,"fda7c5b4507cc7d31596ca1f2d20402e7891b1c145e926f740944c6cec5436c0"),
+            "v83_recovery/v82_verified.latent":(5753560,"ba02e2134d043a153ea444b5bfc6494190b617fb35c82247474616d352e72d1c"),
+            "v83_recovery/v83_latent_manifest.json":(909,"d302dd14933c810110cdcb2aa0de33dc38d2d95dcc74f54953f60a0c33f76b48"),
+            "v83_recovery/v83_stage_journal.json":(1619,"8f1ec6580a39f513ecf78e04f855653d70d14a032b0e3fe81974fc2132fac40b")}
+          observed={str(p.relative_to(d)):(p.stat().st_size,hashlib.sha256(p.read_bytes()).hexdigest()) for p in d.rglob("*") if p.is_file()}
+          assert observed==expected, "ORIGINAL_INVENTORY_MISMATCH"
+          receipt=json.loads((d/"v82_pilot_receipt.json").read_text())
+          assert receipt["reference_sha256"]=="92a8b53d6c6186942ebefc9fbb6607438d07fbebd07a64a91af2594753db275e"
+          assert receipt["clip_sha256"]==expected["v82_fox_wan_pilot.mp4"][1] and receipt["inference_performed"] and receipt["weights_verified"]
+          buf=io.BytesIO()
+          with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
+              for n in sorted(expected):z.write(d/n,n)
+          pub=serialization.load_pem_public_key(b"""-----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsm4cUXCIYl/W0et4POH+
+          7Jm/yVFe0s3zO21MGSMJUICXxNHhAd7cANGMEpEd6UIphEcuttnP5b9BIFX2eKPo
+          kOGxeDCOcUXqDSE6KUwuoxVUtxyVSra9PgYQqTd34vI8D4YgvPBX6AAXsosI778U
+          hdtIF7h/cOb7qqjYM9mutp5rYUZADtHCVf552Svj3CMhmsUdor3pO5KXqLbj5i3a
+          7dwpND9hLlJCx+zU0PKE70s8pLdbh9x07lI8Ei99p9K7tXrw0I57gVjWJ3Eirdox
+          fCtBXJpYEQ3ZuF3ubCnREcBb/yK7CioeuiPIK/PG0xOwNuQmt1YEkPOIQfU7JaPh
+          th1H7Jl4LCkcNxHzUm9wDXSNp4vO9mstRv5Ub8d7dQD23/pJ3j81tgXVi9yCNc1W
+          fJr3gZC0AeyojLS8hG5RH/ARK/Je96H1Udltjd3pge2e8rqTgIRK+Q8lHUAw0ms7
+          icI7nG/OI/kqQS4aKqlxb9ZLG1izNLY2QivPnaZXJz5ZAgMBAAE=
+          -----END PUBLIC KEY-----""")
+          key=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          wrapped=pub.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          sealed=nonce+AESGCM(key).encrypt(nonce,buf.getvalue(),b"TWS-V84-ORIGINALS")
+          out=root/"v84-sealed"
+          (out/"wrapped_key.bin").write_bytes(wrapped);(out/"sealed.bin").write_bytes(sealed)
+          print("V84_INVENTORY_MATCH",json.dumps({"files":len(expected),"plain_zip_sha256":hashlib.sha256(buf.getvalue()).hexdigest(),"sealed_sha256":hashlib.sha256(sealed).hexdigest(),"gpu_submitted":False}))
+          PY
+      - name: Save encrypted originals only
+        uses: actions/upload-artifact@v4
+        with:
+          name: v84-encrypted-originals
+          path: ${{ runner.temp }}/v84-sealed/*
+          retention-days: 1
+          if-no-files-found: error
+      - name: Independently decode original MP4 without rewriting
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/v84-original/v82_fox_wan_pilot.mp4"
+          ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=codec_name,width,height,avg_frame_rate,nb_read_frames,duration -of json "$p"
+          ffmpeg -nostdin -v error -xerror -err_detect explode -i "$p" -map 0:v:0 -f null -
+          echo V84_INDEPENDENT_FULL_DECODE_EXIT_0
+          sha256sum "$p"
+      - name: Remove ephemeral copies, keep original private Kaggle notebook
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/v84-original" "$RUNNER_TEMP/v84-sealed"
