@@ -1,0 +1,32 @@
+name: Studio V8.5 CPU resource gate (no GPU, no input download)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v85-cpu-resource-gate.yml"]
+permissions:
+  contents: read
+jobs:
+  resources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Measure available CPU, RAM and disk without model load
+        run: |
+          python3 - <<'PY'
+          import json,os,shutil
+          from pathlib import Path
+          def read(p):
+              try:return Path(p).read_text().strip()
+              except OSError:return None
+          mem={}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              if line.startswith(("MemTotal:","MemAvailable:")):
+                  k,v=line.split(":",1);mem[k]=int(v.split()[0])*1024
+          limit=read("/sys/fs/cgroup/memory.max")
+          current=read("/sys/fs/cgroup/memory.current")
+          total=mem["MemTotal"]
+          if limit and limit.isdigit():total=min(total,int(limit))
+          avail=mem["MemAvailable"]
+          if limit and limit.isdigit() and current and current.isdigit():avail=min(avail,int(limit)-int(current))
+          print("V85_CPU_RESOURCE",json.dumps({"cpu_count":os.cpu_count(),"cpu_max":read("/sys/fs/cgroup/cpu.max"),"ram_total_bytes":total,"ram_available_bytes":avail,"cgroup_current":current,"cgroup_limit":limit,"disk_free_bytes":shutil.disk_usage(os.environ["RUNNER_TEMP"]).free,"gpu_job":False,"downloaded_model":False,"downloaded_original":False}))
+          PY
