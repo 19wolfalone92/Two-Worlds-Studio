@@ -1,0 +1,183 @@
+name: Studio V8.8 single spatial tile persistent causal cache (CPU)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v88-context.yml"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: studio-v88-context-once
+  cancel-in-progress: false
+jobs:
+  context:
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Exclusive free CPU resource gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "V88_ROOT=$RUNNER_TEMP/v88-private" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/v88-private"/{results,key,inputs,sealed}
+          python - <<'PY'
+          import json,os,shutil,subprocess
+          from pathlib import Path
+          r=os.environ["GITHUB_REPOSITORY"];current=int(os.environ["GITHUB_RUN_ID"])
+          x=json.loads(subprocess.check_output(["gh","api",f"repos/{r}/actions/workflows/studio-v88-context.yml/runs?per_page=100"],text=True))
+          assert x["total_count"]==1 and x["workflow_runs"][0]["id"]==current
+          m={k:int(v.split()[0])*1024 for k,v in (l.split(":",1) for l in Path("/proc/meminfo").read_text().splitlines()) if k in ("MemTotal","MemAvailable")}
+          assert os.cpu_count()>=4 and m["MemAvailable"]>=12*1024**3 and shutil.disk_usage(os.environ["RUNNER_TEMP"]).free>=12*1024**3
+          print("V88_RESOURCE_GATE",json.dumps(m))
+          PY
+      - name: Recover authenticated worker and exact existing latent only
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+          kaggle datasets download -d wolf19loner92/studio-v83-private-staging-47495155479 -p "$V88_ROOT/key" --unzip >/dev/null 2>&1
+          python - <<'PY'
+          import base64,contextlib,hashlib,io,json,os,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          root=Path(os.environ["V88_ROOT"]);ds="wolf19loner92/studio-v83-private-staging-47495155479"
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();rows=api.dataset_list(mine=True,search="studio-v83-private-staging-47495155479")
+          m=[x for x in rows if getattr(x,"ref",None)==ds]
+          assert len(m)==1 and (getattr(m[0],"is_private",None) is True or m[0].to_dict().get("isPrivate") is True)
+          key=serialization.load_pem_private_key((root/"key/transport_private.pem").read_bytes(),None)
+          assert sha(key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo))=="86b220fc3cfcfde55a0cd522068f42e1641fb83b95843fb9e72321dcc809fe1d"
+          enc=base64.b64decode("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",validate=True)
+          assert sha(enc)=="cf0c0c6f0633dbee48d87162042674de5e868bd26995dd39bf377a5c50f4083d"
+          aes=key.decrypt(enc[:384],padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          raw=AESGCM(aes).decrypt(enc[384:396],enc[396:],b"TWS-V88-CONTEXT")
+          assert sha(raw)=="cc92357e3e19d3aa91f2e6bc3af4a8fcb63d9cd33da6505601b94669c7f4c196"
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert set(z.namelist())=={"context_worker.py","return_public.pem"} and z.testzip() is None
+              assert sha(z.read("context_worker.py"))=="d51a489e39da839ae5a07c7f4cf7892b4265373261b79a60c2d479bb9a0f2a98"
+              z.extractall(root)
+          print("V88_WORKER_MATCH")
+          PY
+          rm -rf "$V88_ROOT/key"
+          kaggle kernels output wolf19loner92/studio-v83-wan-pilot-47495568841/1 -p "$V88_ROOT/inputs" --file-pattern '^v83_recovery/(v82_verified[.]latent|v83_latent_manifest[.]json)$' --page-size 200 >/dev/null 2>&1
+          python - <<'PY'
+          import hashlib,os
+          from pathlib import Path
+          d=Path(os.environ["V88_ROOT"])/"inputs/v83_recovery"
+          assert hashlib.sha256((d/"v82_verified.latent").read_bytes()).hexdigest()=="ba02e2134d043a153ea444b5bfc6494190b617fb35c82247474616d352e72d1c"
+          assert hashlib.sha256((d/"v83_latent_manifest.json").read_bytes()).hexdigest()=="d302dd14933c810110cdcb2aa0de33dc38d2d95dcc74f54953f60a0c33f76b48"
+          print("V88_LATENT_MANIFEST_MATCH")
+          PY
+      - name: Stage pinned CPU runtime and VAE
+        run: |
+          set -euo pipefail
+          git init "$V88_ROOT/ComfyUI"
+          git -C "$V88_ROOT/ComfyUI" fetch --depth 1 https://github.com/Comfy-Org/ComfyUI.git 66c6fd4c0416e0db7b2d86df626ee7fb5b6b0d68
+          git -C "$V88_ROOT/ComfyUI" checkout --detach FETCH_HEAD
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.11.0+cpu" torchvision
+          python -m pip install -q -r "$V88_ROOT/ComfyUI/requirements.txt" huggingface_hub
+          python - <<'PY'
+          import os,hashlib
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          p=Path(hf_hub_download(repo_id="Comfy-Org/Wan_2.2_ComfyUI_Repackaged",filename="split_files/vae/wan2.2_vae.safetensors",revision="5df3a4a3ed0628002308022198249dbbbd045d09"))
+          with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+          dest=Path(os.environ["V88_ROOT"])/"ComfyUI/models/vae/wan2.2_vae.safetensors";dest.parent.mkdir(parents=True,exist_ok=True);dest.symlink_to(p)
+          print("V88_VAE_MATCH")
+          PY
+      - name: Continuous and persistent cache comparisons only
+        timeout-minutes: 22
+        run: |
+          python - <<'PY'
+          import json,os,signal,subprocess,time,shutil
+          from pathlib import Path
+          root=Path(os.environ["V88_ROOT"]);d=root/"results"
+          def avail():
+              for l in Path("/proc/meminfo").read_text().splitlines():
+                  if l.startswith("MemAvailable:"):return int(l.split()[1])*1024
+          def rss(pid):
+              try:
+                  for l in (Path("/proc")/str(pid)/"status").read_text().splitlines():
+                      if l.startswith("VmRSS:"):return int(l.split()[1])*1024
+              except OSError:pass
+              return 0
+          assert avail()>=10*1024**3
+          t=time.monotonic();reason=None;peak=0;last=None
+          with (d/"worker.log").open("wb") as log,(d/"watchdog.jsonl").open("w") as w:
+              p=subprocess.Popen(["python",str(root/"context_worker.py")],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+              while p.poll() is None:
+                  a=avail();r=rss(p.pid);peak=max(peak,r);elapsed=time.monotonic()-t
+                  q={}
+                  try:q=json.loads((d/"receipt.json").read_text())
+                  except (OSError,ValueError):pass
+                  progress=[len(row["blocks"]) for row in q.get("runs",[])]
+                  w.write(json.dumps({"elapsed":elapsed,"rss":r,"available":a,"progress":progress})+"\n");w.flush()
+                  if progress!=last:print("V88_PROGRESS",json.dumps(progress),flush=True);last=progress
+                  if a<2.5*1024**3 or r>11*1024**3:reason="MEMORY_SAFETY_STOP"
+                  if elapsed>1200:reason="TIME_BUDGET_STOP"
+                  if shutil.disk_usage(root).free<2*1024**3:reason="DISK_SAFETY_STOP"
+                  if reason:
+                      os.killpg(p.pid,signal.SIGTERM)
+                      try:p.wait(timeout=10)
+                      except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.wait()
+                      break
+                  time.sleep(3)
+              rc=p.wait()
+          result={"exit":rc,"reason":reason,"elapsed_s":time.monotonic()-t,"peak_sampled_rss":peak}
+          (d/"watchdog_result.json").write_text(json.dumps(result));print("V88_EXIT",json.dumps(result))
+          if rc:raise SystemExit(1)
+          PY
+      - name: Seal original partial or complete tensors
+        if: always()
+        run: |
+          python - <<'PY'
+          import os,json,hashlib,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=Path(os.environ["V88_ROOT"]);d=root/"results";pub=root/"return_public.pem"
+          if not pub.exists():raise SystemExit(0)
+          def sha(p):
+              with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+          files=[p for p in d.iterdir() if p.is_file() and p.suffix!=".tmp"]
+          inv={p.name:{"sha256":sha(p),"bytes":p.stat().st_size} for p in files}
+          plain=root/"result.zip"
+          with zipfile.ZipFile(plain,"w",zipfile.ZIP_DEFLATED,compresslevel=1) as z:
+              for p in files:z.write(p,p.name)
+              z.writestr("inventory.json",json.dumps(inv))
+          public=serialization.load_pem_public_key(pub.read_bytes());k=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          out=root/"sealed";(out/"wrapped_key.bin").write_bytes(public.encrypt(k,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)))
+          enc=Cipher(algorithms.AES(k),modes.GCM(nonce)).encryptor();enc.authenticate_additional_data(b"TWS-V88-CONTEXT-RESULT")
+          with plain.open("rb") as f,(out/"sealed.bin").open("wb") as w:
+              w.write(nonce)
+              for chunk in iter(lambda:f.read(4*1024**2),b""):w.write(enc.update(chunk))
+              w.write(enc.finalize());w.write(enc.tag)
+          print("V88_SEALED",json.dumps({"plain_sha256":sha(plain),"sealed_sha256":sha(out/"sealed.bin"),"files":len(files)}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v88-encrypted-context-result
+          path: ${{ runner.temp }}/v88-private/sealed/*
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: warn
+      - if: always()
+        run: rm -rf "$V88_ROOT"
