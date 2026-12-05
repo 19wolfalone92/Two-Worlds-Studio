@@ -1,0 +1,65 @@
+name: Studio V8.3 private staging key (CPU only)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v83-private-staging.yml"]
+permissions:
+  contents: read
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+      - name: Confirm no active Wan pilot and quota
+        run: |
+          python - <<'PY'
+          import contextlib,io,json,re,subprocess
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();q=api.quota_view()
+              rows=api.kernels_list(mine=True,search="studio-v8",page_size=100)
+          assert len(rows)<100
+          refs=[str(getattr(x,"ref","")) for x in rows if re.fullmatch(r"wolf19loner92/studio-v8[23]-wan-pilot-[0-9]+",str(getattr(x,"ref","")))]
+          assert "wolf19loner92/studio-v82-wan-pilot-47423744437" in refs
+          states={}
+          for ref in refs:
+              p=subprocess.run(["kaggle","kernels","status",ref],capture_output=True,text=True,timeout=60,check=True)
+              m=re.search(r"KernelWorkerStatus\.([A-Z_]+)",p.stdout);assert m
+              states[ref]=m[1]
+          assert all(s in ("COMPLETE","ERROR","CANCEL_ACKNOWLEDGED","CANCELLED") for s in states.values())
+          total=q.gpu_quota.total_time_allowed.total_seconds()/3600
+          used=q.gpu_quota.time_used.total_seconds()/3600
+          assert 0<=used<=total and total-used>=2.5
+          print("V83_STAGING_GATE",json.dumps({"states":states,"remaining_hours":total-used,"gpu_submitted":False}))
+          PY
+      - name: Create one private staging dataset for a disposable RSA key
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v83-key"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          from cryptography.hazmat.primitives.asymmetric import rsa
+          from cryptography.hazmat.primitives import serialization
+          d=Path(os.environ["RUNNER_TEMP"])/"v83-key"
+          key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+          (d/"transport_private.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+          slug="studio-v83-private-staging-"+os.environ["GITHUB_RUN_ID"]
+          (d/"dataset-metadata.json").write_text(json.dumps({"title":slug,"id":"wolf19loner92/"+slug,"licenses":[{"name":"other"}]}))
+          (Path(os.environ["RUNNER_TEMP"])/"v83-public.pem").write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+          print("V83_DATASET_ID","wolf19loner92/"+slug)
+          PY
+          # The CLI creates private datasets by default. Never use --public.
+          kaggle datasets create -p "$RUNNER_TEMP/v83-key" >"$RUNNER_TEMP/v83-dataset-status" 2>&1 || { echo V83_PRIVATE_DATASET_CREATE_FAILED; exit 2; }
+          cat "$RUNNER_TEMP/v83-public.pem"
+          echo V83_PRIVATE_DATASET_SUBMITTED_NO_GPU
+      - name: Remove local key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/v83-key" "$RUNNER_TEMP/v83-public.pem" "$RUNNER_TEMP/v83-dataset-status"
