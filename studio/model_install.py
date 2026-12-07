@@ -15,6 +15,11 @@ import re
 import shutil
 from pathlib import Path
 
+from studio.v823_weight_manifest import WAN
+from studio.v822_tensor_stream import verify_weight_file
+
+WAN_PINS = {(pin.repo, pin.path): pin for pin in WAN}
+
 # (official HF repository, remote repo-relative path, local ComfyUI model subdir)
 COMPONENTS = {
     "wan22-5b": [
@@ -41,7 +46,11 @@ COMPONENTS = {
          "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors", "loras"),
     ],
 }
+# C1/C2 requires only the independently pinned VAE; never download the
+# transformer or UMT5 merely to qualify the frozen decoder experiment.
+COMPONENTS["wan-vae-c1c2"] = [entry for entry in COMPONENTS["wan22-5b"] if entry[2] == "vae"]
 LICENSES = {
+    "wan-vae-c1c2": "Wan VAE / check original model-specific weights terms",
     "wan22-5b": "Wan2.2 / Apache-2.0; independently check model-specific weights terms",
     "ltx25-dfr": "LTX-2.x Community License; accept HF gated terms and verify commercial eligibility",
 }
@@ -66,12 +75,30 @@ def inventory(model: str, root: Path) -> dict:
     files = []
     for repository, path, kind in COMPONENTS[model]:
         target = root / "models" / kind / Path(path).name
-        if target.is_symlink():
+        if target.parent.is_symlink() or target.is_symlink():
             raise ValueError("Model target is a symlink; refuse unsafe checkpoint storage")
-        files.append({"repo": repository, "remote_path": path, "target": str(target),
-                      "installed": target.is_file(), "size_bytes": target.stat().st_size if target.is_file() else None})
+        pin = WAN_PINS.get((repository, path))
+        present = target.is_file()
+        entry = {"repo": repository, "remote_path": path, "target": str(target),
+                 "present": present, "installed": False, "size_bytes": target.stat().st_size if present else None,
+                 "integrity": "MISSING" if not present else "UNPINNED"}
+        if pin is not None:
+            entry.update(revision=pin.revision, expected_bytes=pin.size, expected_sha256=pin.sha256)
+            if present:
+                try:
+                    if target.stat().st_size != pin.size:
+                        raise ValueError("WEIGHT_SIZE_MISMATCH")
+                    result = verify_weight_file(target, pin.sha256)
+                    entry["installed"] = result["status"] == "CHECKPOINT_BYTES_VERIFIED"
+                    entry["integrity"] = result["status"]
+                except (ValueError, RuntimeError, OSError) as exc:
+                    entry["integrity"] = "INVALID"
+                    entry["reason"] = str(exc)
+        files.append(entry)
     return {"model": model, "license": LICENSES[model], "files": files,
-            "download_performed": False, "gpu_inference": False, "published": False}
+            "download_performed": False, "gpu_inference": False, "published": False,
+            "required_bytes": sum(e.get("expected_bytes", 0) for e in files) if all("expected_bytes" in e for e in files) else None,
+            "disk_reserve_bytes": (20 if model == "wan-vae-c1c2" else 2) * 1024**3}
 
 
 def _verify_checkpoint(path: Path, expected_size: int, sha256: str | None) -> None:
@@ -99,59 +126,49 @@ def install(model: str, root: Path, *, accept_license: bool, execute: bool) -> d
         raise PermissionError("Accept official weight licence before staging real checkpoint files")
     from studio.v823_admission import require_authoritative_execution
     require_authoritative_execution(PermissionError)
+    if model not in ("wan22-5b", "wan-vae-c1c2"):
+        raise PermissionError("BLOCKED_EXACT_MODEL_PINS_REQUIRED")
+    if any(e["present"] and not e["installed"] for e in report["files"]):
+        raise ValueError("Existing checkpoint failed pinned verification; preserve and investigate it")
     try:
-        from huggingface_hub import HfApi, hf_hub_download
+        from huggingface_hub import hf_hub_download
     except ImportError as exc:
-        raise RuntimeError("Install optional dependency: pip install huggingface_hub>=0.29") from exc
-
+        raise RuntimeError("Install a qualified huggingface_hub runtime") from exc
     root = _safe_root(root)
-    api = HfApi()
-    revisions = {}
-    per_repo = {}
-    for entry in report["files"]:
-        repo, remote = entry["repo"], entry["remote_path"]
-        if repo not in per_repo:
-            meta = api.model_info(repo_id=repo, files_metadata=True)
-            if not isinstance(meta.sha, str) or len(meta.sha) != 40:
-                raise RuntimeError("Hugging Face did not supply a fixed SHA revision")
-            per_repo[repo] = {f.rfilename: f for f in meta.siblings}
-            revisions[repo] = meta.sha
-        obj = per_repo[repo].get(remote)
-        if obj is None or type(obj.size) is not int or not 1024 <= obj.size <= 80 * 1024**3:
-            raise RuntimeError("Unexpected/missing upstream checkpoint; stop instead of guessing")
-        entry["expected_bytes"] = obj.size
-        # hf_hub_download validates HTTP integrity at the pinned repository revision.
-        # Check published LFS SHA-256 again after staging when metadata supplies it.
-        lfs = getattr(obj, "lfs", None)
-        entry["expected_sha256"] = lfs.get("sha256") if isinstance(lfs, dict) else None
     missing = [e for e in report["files"] if not e["installed"]]
     total = sum(e["expected_bytes"] for e in missing)
-    if shutil.disk_usage(root).free < total + 2 * 1024**3:
+    if shutil.disk_usage(root).free < total + report["disk_reserve_bytes"]:
         raise OSError(errno.ENOSPC, "Not enough private disk space for this model set")
-
     cache = root / "models" / ".two_worlds_hf_cache"
+    if cache.is_symlink():
+        raise ValueError("Unsafe model cache symlink")
     staged = []
-    for entry in report["files"]:
+    for entry in missing:
+        # Never ask Hub for a moving revision; the registry is the authority for bytes.
+        require_authoritative_execution(PermissionError)
+        repo, revision = entry["repo"], entry["revision"]
+        local = cache / repo.replace("/", "__") / revision
+        if local.is_symlink() or local.parent.is_symlink():
+            raise ValueError("Unsafe revision cache symlink")
+        raw = Path(hf_hub_download(repo_id=repo, filename=entry["remote_path"],
+                                   revision=revision, local_dir=local))
+        if raw.resolve() != (local / entry["remote_path"]).absolute():
+            raise ValueError("Unexpected or redirected cache path")
+        if raw.is_symlink() or not raw.is_file() or raw.stat().st_size != entry["expected_bytes"]:
+            raise ValueError("Pinned checkpoint size or file type mismatch")
+        verified = verify_weight_file(raw, entry["expected_sha256"])
+        if verified["status"] != "CHECKPOINT_BYTES_VERIFIED":
+            raise RuntimeError("Checkpoint tensor integrity failed")
         target = Path(entry["target"])
-        if target.is_file():
-            _verify_checkpoint(target, entry["expected_bytes"], entry["expected_sha256"])
-            continue
-        repo = entry["repo"]
-        local = cache / repo.replace("/", "__")
-        raw = Path(hf_hub_download(
-            repo_id=repo, filename=entry["remote_path"], revision=revisions[repo],
-            local_dir=local,
-        ))
-        _verify_checkpoint(raw, entry["expected_bytes"], entry["expected_sha256"])
         target.parent.mkdir(parents=True, exist_ok=True)
-        # Stage as hardlinks, avoiding a second 10-66GiB copy on the same disk.
-        # No symlink to GitHub repo, no automatic archive upload.
-        os.link(raw, target)
+        if target.parent.is_symlink():
+            raise ValueError("Unsafe checkpoint target directory")
+        os.link(raw, target)  # Atomic no-overwrite, no duplicate payload.
         staged.append(str(target))
     return {"status": "WEIGHTS_STAGED_PRIVATELY_GPU_NOT_RUN", "model": model,
-            "pinned_revisions": revisions, "installed_files": staged,
-            "license": LICENSES[model], "download_performed": bool(staged),
-            "metadata_validated": True, "available_weights_sha_checked": True,
+            "pinned_revisions": {e["repo"]: e["revision"] for e in report["files"]},
+            "installed_files": staged, "license": LICENSES[model],
+            "download_performed": bool(staged), "available_weights_sha_checked": True,
             "gpu_inference": False, "published": False}
 
 

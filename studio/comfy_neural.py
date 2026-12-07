@@ -38,6 +38,8 @@ NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风�
             "JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，"
             "手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走")
 MAX_DOWNLOAD = 512 * 1024 * 1024
+WAN_LANDSCAPE = (1280, 704)  # Exact upstream Wan22ImageToVideoLatent defaults; not Full HD.
+WAN_PROFILES = ("portrait", "landscape720")
 ALLOWED_VIDEO = {".mp4"}  # Reject mislabeled WebM/MOV: importer requires an actual MP4
 
 
@@ -191,8 +193,18 @@ class ComfyLocal:
             raise
 
 
+def wan_geometry(width: int, height: int, profile: str = "portrait") -> bool:
+    if type(width) is not int or type(height) is not int or width % 32 or height % 32:
+        return False
+    if profile == "landscape720":
+        return (width, height) == WAN_LANDSCAPE
+    return (profile == "portrait" and width >= 256 and height >= 448
+            and abs(width / height - 9 / 16) <= .02)
+
+
 def wan22_workflow(image_name: str, prompt: str, seed: int, *, width: int = 576,
-                   height: int = 1024, frames: int = 121, steps: int = 50) -> dict:
+                   height: int = 1024, frames: int = 121, steps: int = 50,
+                   profile: str = "portrait") -> dict:
     """Native ComfyUI API-format graph derived from Comfy-Org Wan2.2 5B template.
     
     Wan2.2 TI2V-5B uses an unusual VAE (z_dim=48) that requires both
@@ -201,14 +213,13 @@ def wan22_workflow(image_name: str, prompt: str, seed: int, *, width: int = 576,
 
     Official UI template:
     https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_wan2_2_5B_ti2v.json
-    The dormant LoadImage branch is enabled as a real 9:16 I2V first frame.
+    The LoadImage branch is enabled as I2V. Portrait retains its existing
+    constraints. The separate landscape720 profile uses upstream 1280x704.
     """
     if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,200}", image_name) or ".." in image_name
             or not isinstance(prompt, str) or not 12 <= len(prompt.strip()) <= 1800
             or type(seed) is not int or not 0 <= seed < 2**32
-            or type(width) is not int or type(height) is not int
-            or width < 256 or height < 448 or width % 32 or height % 32
-            or abs(width / height - 9 / 16) > .02
+            or not wan_geometry(width, height, profile)
             or type(frames) is not int or not 9 <= frames <= 241 or (frames - 1) % 4
             or type(steps) is not int or not 12 <= steps <= 50):
         raise ValueError("Invalid native Wan2.2-5B I2V parameters")
@@ -281,11 +292,13 @@ def template_workflow(path: Path, bindings: Path, *, image_name: str, prompt: st
     return graph
 
 
-def _probe(path: Path) -> dict:
+def _probe(path: Path, *, profile: str = "portrait") -> dict:
+    if profile not in WAN_PROFILES:
+        raise NeuralBlocked("Unknown video profile")
     if not shutil.which("ffprobe"):
         raise NeuralBlocked("Install ffprobe to verify generated neural MP4")
     result = subprocess.run([
-        "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+        "ffprobe", "-v", "error", "-select_streams", "v", "-count_frames",
         "-show_entries", "stream=width,height,avg_frame_rate,duration,nb_read_frames",
         "-of", "json", str(path),
     ], capture_output=True, text=True, timeout=120, check=True)
@@ -303,7 +316,9 @@ def _probe(path: Path) -> dict:
             seconds = float(n / fps)
     except (KeyError, ValueError, ZeroDivisionError) as exc:
         raise NeuralBlocked("Cannot measure the decoded neural frame clock") from exc
-    if n < 9 or not 8 <= fps <= 60 or w < 256 or h < 448 or abs(w / h - 9 / 16) > .035 or abs(seconds - float(n / fps)) > .12:
+    valid_geometry = ((w, h) == WAN_LANDSCAPE if profile == "landscape720" else
+                      w >= 256 and h >= 448 and abs(w / h - 9 / 16) <= .035)
+    if n < 9 or not 8 <= fps <= 60 or not valid_geometry or abs(seconds - float(n / fps)) > .12:
         raise NeuralBlocked("Neural take has invalid native video geometry or frame clock")
     return {"width": w, "height": h, "fps": str(fps), "frames": n, "seconds": round(seconds, 5)}
 
@@ -312,15 +327,25 @@ def import_take(clip: Path, receipt: Path, reference: Path, *, duration: float) 
     if receipt.stat().st_size > 64 * 1024:
         raise ValueError("Comfy neural receipt is oversized")
     data = json.loads(receipt.read_text(encoding="utf-8"))
-    if (not isinstance(data, dict) or data.get("schema") != 1
+    if not isinstance(data, dict):
+        raise ValueError("Invalid Comfy receipt")
+    profile = data.get("profile", "portrait")
+    if profile not in WAN_PROFILES or (profile != "portrait" and data.get("model") != "wan22-5b"):
+        raise ValueError("Unsupported Comfy receipt profile")
+    if (data.get("schema") != 1
             or data.get("engine") != "neural_comfy"
             or data.get("model") not in MODEL_FILES
             or data.get("reference_sha256") != sha256(reference)
             or data.get("clip_sha256") != sha256(clip)
             or not re.fullmatch(r"[0-9a-f]{64}", str(data.get("workflow_sha256")))
-            or data.get("inference_performed") is not True
-            or data.get("video") != _probe(clip)
-            or data["video"]["seconds"] + .001 < duration):
+            or data.get("inference_performed") is not True):
+        raise ValueError("Comfy take does not match the locked reference, provenance and full video")
+    measured = _probe(clip, profile=profile)
+    if profile == "landscape720" or "requested_geometry" in data:
+        expected = [measured["width"], measured["height"], measured["frames"], measured["fps"]]
+        if data.get("requested_geometry") != expected:
+            raise ValueError("Comfy take does not match requested native geometry")
+    if data.get("video") != measured or measured["seconds"] + .001 < duration:
         raise ValueError("Comfy take does not match the locked reference, provenance and full video")
     return {"model": data["model"], "clip_sha256": data["clip_sha256"],
             "native_video": data["video"], "character_review": "required",
@@ -331,13 +356,16 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
              seed: int, host: str, width: int, height: int,
              frames: int, steps: int, timeout: int, execute: bool,
              accepted_license: bool = False, template: Path | None = None,
-             bindings: Path | None = None, client: ComfyLocal | None = None) -> dict:
+             bindings: Path | None = None, client: ComfyLocal | None = None,
+             profile: str = "portrait") -> dict:
     if execute is not False:
         require_authoritative_execution(NeuralBlocked)
     if model not in MODEL_FILES:
         raise ValueError("Unsupported reviewed model")
+    if profile not in WAN_PROFILES or (profile != "portrait" and model != "wan22-5b"):
+        raise ValueError("Unsupported generation profile")
     reference, output = Path(reference).resolve(), Path(output).absolute()
-    pic = _reference(reference)
+    pic = _reference(reference, orientation="20:11" if profile == "landscape720" else "9:16")
     if output.suffix.lower() != ".mp4" or output.exists() or output.is_symlink():
         raise ValueError("Choose a new, private, nonexisting MP4 filename")
     receipt = output.with_suffix(".receipt.json")
@@ -352,7 +380,7 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
         raise NeuralBlocked("Explicit model licence review is required (--accept-model-license)")
     if model == "wan22-5b":
         workflow = wan22_workflow("pending.png", prompt, seed, width=width,
-                                  height=height, frames=frames, steps=steps)
+                                  height=height, frames=frames, steps=steps, profile=profile)
     else:
         if template is None or bindings is None:
             raise ValueError("LTX-2.5 DFR requires a locally exported ComfyUI API workflow and binding map")
@@ -366,7 +394,8 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
     plan = {"schema": 1, "engine": "neural_comfy", "model": model,
             "reference": pic, "reference_sha256": sha256(reference),
             "output": str(output), "seed": seed, "frames_requested": frames,
-            "gpu_executed": False, "published": False}
+            "gpu_executed": False, "published": False, "profile": profile,
+            "width_requested": width, "height_requested": height}
     if not execute:
         return {"status": "PLANNED_NO_GPU", **plan}
     if client is None:
@@ -383,11 +412,11 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
     downloaded = client.download_video(result, output)
     temporary = downloaded["temporary"]
     try:
-        video = _probe(temporary)
+        video = _probe(temporary, profile=profile)
         if model == "wan22-5b" and (
                 video["frames"] != frames or video["fps"] != "24"
-                or abs(video["width"] / video["height"] - width / height) > .03):
-            raise NeuralBlocked("ComfyUI did not produce requested native Wan2.2 frame clock")
+                or (video["width"], video["height"]) != (width, height)):
+            raise NeuralBlocked("ComfyUI did not produce requested native Wan2.2 geometry and frame clock")
         # Atomic no-overwrite; if an unexpected process took the target name,
         # do not overwrite. The manifest is written next to exactly this clip.
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -398,7 +427,10 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
                  "clip_sha256": sha256(output), "workflow_sha256": graph_digest,
                  "video": video, "seed": seed, "prompt_id": prompt_id,
                  "inference_performed": True, "weights_sha256": None,
-                 "weights_verified": False, "human_approved": False, "published": False}
+                 "weights_verified": False, "human_approved": False, "published": False,
+                 "profile": profile}
+        if model == "wan22-5b":
+            proof["requested_geometry"] = [width, height, frames, "24"]
         try:
             with receipt.open("x", encoding="utf-8") as handle:
                 json.dump(proof, handle, ensure_ascii=False, indent=2)
@@ -419,6 +451,7 @@ def main(argv=None) -> int:
     p.add_argument("--prompt", required=True)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--host", default="http://127.0.0.1:8188")
+    p.add_argument("--profile", choices=WAN_PROFILES, default="portrait")
     p.add_argument("--width", type=int, default=576)
     p.add_argument("--height", type=int, default=1024)
     p.add_argument("--frames", type=int, default=121)
@@ -436,7 +469,7 @@ def main(argv=None) -> int:
                           steps=args.steps, timeout=args.timeout,
                           template=args.template, bindings=args.bindings,
                           accepted_license=args.accept_model_license,
-                          execute=args.execute_local_gpu)
+                          execute=args.execute_local_gpu, profile=args.profile)
     except (ValueError, NeuralBlocked, FileExistsError, OSError, subprocess.SubprocessError) as exc:
         result = {"status": "BLOCKED", "reason": str(exc), "model": args.model,
                   "gpu_executed": False, "published": False}

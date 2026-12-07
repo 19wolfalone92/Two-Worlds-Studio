@@ -301,6 +301,9 @@ def check_manifest(data: dict, base: Path, *, master: bool = False) -> dict:
             reference = source(base, take["reference"], IMAGES)
             proof = source(base, take["receipt"], {".json"})
             motion_receipt = import_comfy_take(media, proof, reference, duration=frames / fps)
+            native = motion_receipt["native_video"]
+            if native["width"] >= native["height"]:
+                raise ValueError("Landscape neural take requires a separate landscape delivery profile")
             motion_inputs = [proof]
             if master and not any(r.get("motion_windows") and
                                   r.get("kind") in {"face", "wardrobe", "mouth", "jaw", "cheek"}

@@ -281,16 +281,19 @@ class ComfyUIBackend(Backend):
         if c['MODEL_ID']!=WAN:raise Unsupported('FLUX_COMFY_BINDING_NOT_ADAPTED')
         for k,expected in {'FPS':24,'GUIDANCE':5.0,'SAMPLER':'uni_pc','SCHEDULER':'simple'}.items():
             if c[k]!=expected:raise Unsupported('FIXED_COMFY_'+k)
-        if abs(c['WIDTH']/c['HEIGHT']-9/16)>.02 or c['HEIGHT']<448 or not 12<=c['STEPS']<=50 or len(c['PROMPT'].strip())<12:
+        from studio.comfy_neural import WAN_LANDSCAPE, wan_geometry
+        profile = 'landscape720' if (c['WIDTH'], c['HEIGHT']) == WAN_LANDSCAPE else 'portrait'
+        if not wan_geometry(c['WIDTH'],c['HEIGHT'],profile) or not 12<=c['STEPS']<=50 or len(c['PROMPT'].strip())<12:
             raise Unsupported('EXISTING_WAN_GRAPH_GEOMETRY_OR_STEPS')
         return {**v,'status':'COMFY_GRAPH_PARAMETERS_MATCH','negative_prompt':'VERIFY_AGAINST_EXISTING_CONSTANT','runtime_options':'VERIFY_ACTUAL_SERVER'}
     def prepare_workflow(self,c:Config,image_name:str)->dict:
         """Uses the existing Studio implementation, not a duplicated Wan graph."""
         self.validate_config(c)
-        try:from studio.comfy_neural import NEGATIVE,wan22_workflow
+        try:from studio.comfy_neural import NEGATIVE,wan22_workflow,WAN_LANDSCAPE
         except ImportError as e:raise AdmissionBlocked('EXISTING_STUDIO_MODULE_NOT_MOUNTED') from e
         if c['NEGATIVE_PROMPT']!=NEGATIVE:raise Unsupported('FIXED_COMFY_NEGATIVE_PROMPT')
-        graph=wan22_workflow(image_name,c['PROMPT'],c['SEED'],width=c['WIDTH'],height=c['HEIGHT'],frames=c['FRAME_COUNT'],steps=c['STEPS'])
+        profile = 'landscape720' if (c['WIDTH'], c['HEIGHT']) == WAN_LANDSCAPE else 'portrait'
+        graph=wan22_workflow(image_name,c['PROMPT'],c['SEED'],width=c['WIDTH'],height=c['HEIGHT'],frames=c['FRAME_COUNT'],steps=c['STEPS'],profile=profile)
         return {'graph':graph,'graph_sha256':digest(graph),'status':'GRAPH_PREPARED_NO_EXECUTION','runtime_precision_offload_verified':False}
 
 

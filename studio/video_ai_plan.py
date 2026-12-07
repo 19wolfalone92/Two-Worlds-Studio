@@ -108,19 +108,24 @@ PROFILES = {
 }
 
 
-def _reference(path: Path) -> dict:
+def _reference(path: Path, *, orientation: str = "9:16") -> dict:
+    if orientation not in ("9:16", "20:11"):
+        raise ValueError("Unsupported reference orientation")
     if not path.is_file() or path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
         raise ValueError("I2V requires an existing PNG/JPEG/WebP reference image")
     with Image.open(path) as image:
         image = ImageOps.exif_transpose(image)
         width, height = image.size
         if (min(width, height) < 256 or max(width, height) > 8192
-                or abs(width / height - 9 / 16) > .025):
-            raise ValueError("Supply an already composed portrait 9:16 reference >= 256px")
+                or (abs(width / height - 9 / 16) > .025 if orientation == "9:16"
+                    else width * 11 != height * 20)):
+            raise ValueError("Supply an already composed portrait 9:16 reference >= 256px"
+                             if orientation == "9:16" else
+                             "Supply an opaque landscape 20:11 reference, avoiding implicit center crop")
         rgba = image.convert("RGBA")
         if rgba.getchannel("A").getextrema()[0] != 255:
             raise ValueError("Transparent cutouts need a finished opaque scene before I2V")
-    return {"width": width, "height": height, "orientation": "9:16"}
+    return {"width": width, "height": height, "orientation": orientation}
 
 
 def plan_wan_i2v(profile: str, *, runtime: Path, weights: Path, reference: Path,
