@@ -21,7 +21,7 @@ from studio.kaggle_api_limits import output_once
 from studio.release_gate import sha256
 
 WORKER = "tools/kaggle_wan22_video_entry.py"
-FILESET = ("studio/__init__.py", "studio/comfy_neural.py", "studio/video_ai_plan.py",
+FILESET = ("studio/v823_admission.py", "studio/__init__.py", "studio/comfy_neural.py", "studio/video_ai_plan.py",
            "studio/model_install.py", "studio/release_gate.py")
 MODELS = {"wan22-5b"}
 VIDEO_ARCHIVE = "TWO_WORLDS_ARTIFACTS.zip"

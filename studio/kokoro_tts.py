@@ -60,6 +60,8 @@ def jobs_from_episode(episode:dict,cast:dict)->list[dict]:
     return jobs
 
 def synthesize(text:str,voice:str,language:str,output:Path)->dict:
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     if language not in ("a", "b") or re.search(r"[\u0400-\u052f]", text):
         raise ValueError("This Kokoro cast is English-only; use the Russian Qwen adapter or a recorded WAV")
     try:

@@ -121,6 +121,9 @@ def run_story(project_dir: Path, out: Path, model_root: Path, *, images: bool,
               speaker: str = "Serena", force_cpu_voice: bool = False,
               image_engine=real_image, voice_engine=real_voice,
               music_engine=tone_score, render_engine=render_video) -> dict:
+    from studio.v823_admission import require_authoritative_execution
+    if images or voices:
+        require_authoritative_execution(OfflineBlocked)
     root = Path(project_dir).resolve()
     info = inventory(root)
     spec_path = root / "project.json"

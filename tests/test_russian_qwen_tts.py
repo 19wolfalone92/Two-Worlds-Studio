@@ -1,4 +1,5 @@
 """CPU-only Russian voice contract tests. No model weights are downloaded."""
+from unittest.mock import patch as fixture_patch
 import hashlib
 import json
 import tempfile
@@ -101,6 +102,7 @@ class RussianVoiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             split_text("Ы" * 400, limit=100)
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_qwen_tts_precision_t4_fp32_bf16_if_supported(self):
         for cuda, bf16, expected in (
             (True, False, "float32"), (True, True, "bfloat16"),

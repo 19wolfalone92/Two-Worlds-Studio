@@ -26,7 +26,7 @@ STATUS = re.compile(r"KERNELWORKERSTATUS\.([A-Z_]+)")
 RECEIPT = "two_worlds_job_receipt.json"
 PACKAGE = "TWO_WORLDS_ARTIFACTS.zip"
 FILES = (
-    "studio/__init__.py", "studio/kaggle_flux.py",
+"studio/v823_admission.py",     "studio/__init__.py", "studio/kaggle_flux.py",
     "studio/kokoro_tts.py", "studio/art_director.py",
     "studio/identity_qc.py", "studio/render.py",
     "studio/continuity.py", "studio/premium_assets.py",

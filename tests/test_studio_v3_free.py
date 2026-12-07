@@ -1,5 +1,6 @@
 """Entirely offline tests for free provider planning and one-shot FLUX image adapter."""
 from __future__ import annotations
+from unittest.mock import patch as fixture_patch
 
 import base64
 import io
@@ -86,6 +87,7 @@ class CloudflareFluxTests(unittest.TestCase):
         with self.assertRaises(FreeImageError):
             parse_image_response(b'{"result":{"image":"'+base64.b64encode(b"not image")+b'"}}',256,320)
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_http_request_fixed_host_no_secret_in_results(self):
         secret="cf-secret-example"
         calls=[]
@@ -104,6 +106,7 @@ class CloudflareFluxTests(unittest.TestCase):
         self.assertIn(MODEL,calls[0].full_url)
         self.assertEqual(Image.open(io.BytesIO(raw)).size,(256,320))
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_http_429_fails_without_leaking_provider_body(self):
         secret="secret_do_not_print"
         def opener(req,timeout):
@@ -115,6 +118,7 @@ class CloudflareFluxTests(unittest.TestCase):
         self.assertNotIn(secret,str(e.exception))
         self.assertIn("429",str(e.exception))
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_one_shot_receipt_and_no_overwrite_or_network_on_existing_target(self):
         with tempfile.TemporaryDirectory() as td:
             calls=[]
@@ -135,6 +139,7 @@ class CloudflareFluxTests(unittest.TestCase):
                            width=256,height=320,client=client)
             self.assertEqual(len(calls),1)
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_public_repo_output_path_rejected_before_network(self):
         import studio.cloudflare_flux as cf
         with self.assertRaisesRegex(ValueError,"public source repository"):

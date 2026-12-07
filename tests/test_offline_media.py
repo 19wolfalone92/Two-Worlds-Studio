@@ -1,4 +1,5 @@
 """Tests do not download model weights, use external APIs or require a GPU."""
+from unittest.mock import patch as fixture_patch
 import json
 import math
 import tempfile
@@ -44,6 +45,7 @@ class OfflineMediaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             split_narration('Only English text no Russian.', 55)
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_qwen_generated_wave_timestamps_measured(self):
         dst = self.base / 'voice.wav'
         result = real_voice('Я здесь. Но ты меня не слышишь.', dst, self.base,
@@ -69,6 +71,7 @@ class OfflineMediaTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             tone_score(p, 2.3)
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_image_generation_no_fake_source_and_reference_hash(self):
         ref = self.base / 'ref.png'
         # With flat uniform ref: reference fingerprint is still audited.
@@ -131,6 +134,7 @@ class OfflineMediaTests(unittest.TestCase):
         (folder/'shot_plan.json').write_text(json.dumps(shot_plan,ensure_ascii=False),encoding='utf-8')
         return folder
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_offline_scene_resume_with_mock_real_files(self):
         root = self.synthetic_project()
         models = self.base/'models'

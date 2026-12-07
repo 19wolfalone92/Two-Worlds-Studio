@@ -90,6 +90,8 @@ def stage_weights(dest: Path) -> dict:
     Large original FP32 shards live in transient scratch, not persisted output.
     They are converted one at a time; duplicate raw checkpoints are removed.
     """
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     import torch
     from huggingface_hub import HfApi, hf_hub_download
     from safetensors import safe_open
@@ -170,6 +172,8 @@ def stage_weights(dest: Path) -> dict:
 
 def encode_directions(source: Path, model_dir: Path, output: Path) -> dict:
     """One CPU T5 load, all private scene directions, no GPU time consumed."""
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     import torch
     from transformers import T5EncoderModel,T5Tokenizer
     from safetensors import safe_open, SafetensorError
@@ -221,6 +225,8 @@ def encode_directions(source: Path, model_dir: Path, output: Path) -> dict:
 
 
 def load_pipeline(model_dir: Path,*,memory_mode='cpu_offload',vae_tile=512, multi_keyframe=False):
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     import torch
     from diffusers import LTXImageToVideoPipeline,LTXVideoTransformer3DModel,AutoencoderKLLTXVideo,FlowMatchEulerDiscreteScheduler
     if not torch.cuda.is_available():
@@ -273,6 +279,8 @@ def keyframe_inputs(image, end_image, width, height, frames):
 
 def render_clip(pipe, embeddings: Path, image: Path, dest: Path, *, seed: int,
                 width=512,height=896,frames=121,fps=24,end_image: Path | None = None) -> dict:
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     import torch
     import numpy as np
     from safetensors.torch import load_file

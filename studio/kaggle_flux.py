@@ -21,6 +21,7 @@ from pathlib import Path
 from studio.art_director import ROOT,load_style
 
 DEFAULT_MODEL="black-forest-labs/FLUX.2-klein-4B"
+MODEL_REVISION="e7b7dc27f91deacad38e78976d1f2b499d76a294"
 VIEWS={"front","three_quarter","profile","full_body","expression","back","rear_three_quarter"}
 # Keep the original five view seeds stable when new angles are introduced.
 VIEW_SEED_OFFSET={"expression":0,"front":1,"full_body":2,"profile":3,"three_quarter":4,
@@ -164,6 +165,8 @@ def configure_gpu_memory(pipe,total_gib:float)->str:
 class GPUImageSession:
     """Load the actual GPU pipeline once, reuse it across dependent drawings."""
     def __init__(self,*,model_id:str=DEFAULT_MODEL):
+        from studio.v823_admission import require_authoritative_execution
+        require_authoritative_execution(RuntimeError)
         if model_id!=DEFAULT_MODEL:
             raise ValueError("Only the reviewed Apache-2.0 FLUX.2 klein 4B checkpoint is allowed")
         try:
@@ -179,13 +182,15 @@ class GPUImageSession:
         self.total_gib=torch.cuda.get_device_properties(0).total_memory/(1024**3)
         self.dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
         try:
-            self.pipe=Flux2KleinPipeline.from_pretrained(model_id,torch_dtype=self.dtype)
+            self.pipe=Flux2KleinPipeline.from_pretrained(model_id,revision=MODEL_REVISION,torch_dtype=self.dtype)
             self.memory_mode=configure_gpu_memory(self.pipe,self.total_gib)
             self.pipe.set_progress_bar_config(disable=False)
         except torch.cuda.OutOfMemoryError as exc:
             raise RuntimeError("GPU memory insufficient while loading drawing model") from exc
 
     def render(self,job:dict,output:Path,*,width:int=576,height:int=1024,steps:int=4)->dict:
+        from studio.v823_admission import require_authoritative_execution
+        require_authoritative_execution(RuntimeError)
         validate_gpu_request(job,output,width=width,height=height,steps=steps)
         kwargs={
             "prompt":job["prompt"],"width":width,"height":height,
@@ -215,7 +220,7 @@ class GPUImageSession:
             staged.replace(output)
         finally:
             staged.unlink(missing_ok=True)
-        return {"image":str(output),"sha256":sha256(output),"model":self.model_id,
+        return {"image":str(output),"sha256":sha256(output),"model":self.model_id,"model_revision":MODEL_REVISION,
                 "gpu_name":self.device_name,"precision":str(self.dtype),
                 "offload_mode":self.memory_mode,"gpu_total_gib":round(self.total_gib,2),
                 "width":generated.width,"height":generated.height,

@@ -99,6 +99,8 @@ def split_narration(text: str, max_chars: int = 230) -> list[str]:
 
 
 def _load_qwen(model_dir: Path, device: str):
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(OfflineBlocked)
     try:
         import torch
         from qwen_tts import Qwen3TTSModel
@@ -126,6 +128,8 @@ def real_voice(text: str, dest: Path, model_dir: Path, *, speaker: str = "Serena
     The cue text matches the submitted passage. Time positions are exact WAV
     chunk boundaries and do not purport to be phoneme/word forced alignment.
     """
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(OfflineBlocked)
     if speaker not in SPEAKERS or style not in VOICE_STYLES:
         raise ValueError("Invalid Qwen speaker or Russian emotional preset")
     chunks = split_narration(text)
@@ -197,6 +201,8 @@ def real_voice(text: str, dest: Path, model_dir: Path, *, speaker: str = "Serena
 
 
 def _load_flux(model_dir: Path):
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(OfflineBlocked)
     try:
         import torch
         from diffusers import Flux2KleinPipeline
@@ -233,6 +239,8 @@ def flux_model(path: str):
 
 def real_image(prompt: str, dest: Path, model_dir: Path, *, seed: int, width: int = 768,
                height: int = 1344, pipe=None, references: list[Path] | None = None) -> dict:
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(OfflineBlocked)
     if not isinstance(prompt, str) or len(prompt.strip()) < 30:
         raise OfflineBlocked("Missing detailed, approved scene prompt")
     if width % 16 or height % 16 or not 512 <= width <= 1536 or not 768 <= height <= 2048:

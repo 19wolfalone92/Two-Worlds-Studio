@@ -225,6 +225,9 @@ def run_job(workdir: Path, out: Path, model_root: Path, *, story: str, phase: st
     A mocked backend is used ONLY in CPU tests. The real backend requires local
     weights and an active CUDA device. Results always remain unreviewed.
     """
+    from studio.v823_admission import require_authoritative_execution
+    if phase in ("image", "voice"):
+        require_authoritative_execution(KaggleBlocked)
     if phase not in PHASES or story not in STORIES:
         raise KaggleBlocked("Invalid story/phase")
     if not (1 <= first_scene <= 8 and 1 <= max_scenes <= 8):

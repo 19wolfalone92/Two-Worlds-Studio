@@ -130,6 +130,8 @@ def _prepare_reference(source, target):
 
 
 def _render_echo(python, runtime, weights, reference, driver, output, prompt, request, dtype):
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     base = weights / "Wan2.1-Fun-V1.1-1.3B-InP"
     encoder = weights / "chinese-wav2vec2-base"
     checkpoint = weights / "transformer/diffusion_pytorch_model.safetensors"
@@ -157,6 +159,8 @@ def _render_echo(python, runtime, weights, reference, driver, output, prompt, re
 
 
 def _render_wan(python, runtime, weights, reference, driver, output, request):
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     preprocessor = runtime / WAN_PREPROCESSOR
     process_weights = weights / "process_checkpoint"
     config, index = (weights / name for name in ("config.json", "diffusion_pytorch_model.safetensors.index.json"))
@@ -186,6 +190,8 @@ def _render_wan(python, runtime, weights, reference, driver, output, request):
 
 def generate_take(model: str, *, reference: Path, driver: Path, duration: float, voice_offset_ms: int,
                   seed: int, prompt: str | None, runtime: Path, weights: Path, python: Path, output: Path) -> dict:
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     reference, driver = reference.resolve(), driver.resolve()
     runtime, weights = runtime.resolve(), weights.resolve()
     # Do not resolve a dangling final symlink as a new destination.

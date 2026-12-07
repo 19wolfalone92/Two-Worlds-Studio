@@ -1,5 +1,6 @@
 """Regression tests for executable local ComfyUI model integration (no GPU/network)."""
 from __future__ import annotations
+from unittest.mock import patch as fixture_patch
 
 import json
 import shutil
@@ -56,6 +57,7 @@ class GraphAndNetworkTests(unittest.TestCase):
                               width=576, height=1024, frames=17, steps=30)
         self.assertEqual(good["55"]["inputs"]["width"],576)
 
+    @fixture_patch('studio.comfy_neural.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_incomplete_comfy_history_cannot_count_as_a_finished_video(self):
         from unittest.mock import Mock
         client = ComfyLocal("http://127.0.0.1:8188")
@@ -66,6 +68,7 @@ class GraphAndNetworkTests(unittest.TestCase):
         with self.assertRaisesRegex(NeuralBlocked, "partial/unknown"):
             client.result("123", max_wait=1, poll_s=.1)
 
+    @fixture_patch('studio.comfy_neural.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_history_success_is_required_even_if_output_is_present(self):
         from unittest.mock import Mock
         client = ComfyLocal("http://127.0.0.1:8188")
@@ -86,6 +89,7 @@ class GraphAndNetworkTests(unittest.TestCase):
         self.assertEqual(_server("http://127.0.0.1:8188"), "http://127.0.0.1:8188")
         self.assertEqual(_server("http://localhost:8188/"), "http://localhost:8188")
 
+    @fixture_patch('studio.comfy_neural.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_hash_named_upload_is_repeatable_without_duplicate_filenames(self):
         class Response:
             headers = {"Content-Length": "250"}
@@ -211,6 +215,7 @@ class NeuralClipRoundTripTests(unittest.TestCase):
         def download_video(self, job, destination):
             return {"temporary": self.source, "origin_filename": "test.mp4"}
 
+    @fixture_patch('studio.comfy_neural.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def _generate(self):
         client = self.FakeComfy(self.source)
         outcome = generate(

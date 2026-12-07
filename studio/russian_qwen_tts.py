@@ -75,6 +75,8 @@ def split_text(text: str, limit: int = 350) -> list[str]:
 @lru_cache(maxsize=2)
 def _get_model(model_id: str):
     """Lazily load model on an authorized GPU/CPU runtime; no CI downloads."""
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     try:
         import torch
         from qwen_tts import Qwen3TTSModel
@@ -106,6 +108,8 @@ def synthesize(
     model_id: str = MODEL_SMALL,
 ) -> dict:
     """Generate verified WAV with no fake voice, no silent fallback, no overwrites."""
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     validate(text, voice, style, model_id)
     output = Path(output)
     if output.suffix.lower() != ".wav":

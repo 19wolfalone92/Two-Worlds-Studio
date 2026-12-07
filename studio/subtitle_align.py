@@ -81,6 +81,8 @@ def readable_cues(words: list[dict], max_chars: int = 56, *,
 
 def align_voice(audio_path: Path, measured_cues: list[dict], model_dir: Path,
                 *, device: str = 'cuda', processor=None, model=None) -> dict:
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(RuntimeError)
     import torch
     if processor is None or model is None:
         from transformers import Wav2Vec2Processor, Wav2Vec2ForCTC

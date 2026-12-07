@@ -145,6 +145,8 @@ def parse_image_response(payload: bytes, width: int, height: int) -> bytes:
 def request_image(*, token: str, account_id: str, prompt: str,
                   width: int, height: int, seed: int, references: list[Path],
                   opener=urllib.request.urlopen) -> tuple[bytes, list[str]]:
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(FreeImageError)
     if not token:
         raise ValueError("CLOUDFLARE_AI_TOKEN is not configured")
     if not ACCOUNT_ID.fullmatch(account_id or ""):
@@ -197,6 +199,8 @@ def render_one(shot: dict, destination: Path, *, token: str, account_id: str,
                width: int = 1024, height: int = 1792,
                references: list[Path] | None = None, client=request_image) -> dict:
     """Single explicit opt-in image call; rejects any existing target before spending quota."""
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(FreeImageError)
     references = list(references or [])
     proposal = plan(shot, width, height, references)
     output_dir = destination.resolve()

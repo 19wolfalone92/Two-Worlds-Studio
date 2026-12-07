@@ -1,4 +1,5 @@
 """CPU-only Kaggle T4×2 integration contract tests; no remote GPU or downloads."""
+from unittest.mock import patch as fixture_patch
 import hashlib
 import json
 import shutil
@@ -56,6 +57,7 @@ class KaggleShortsTests(unittest.TestCase):
         self.assertEqual((work/'story.txt').read_bytes(),(self.story/'story.txt').read_bytes())
         self.assertTrue((self.base/'out/run_status.json').exists())
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def test_resume_images_and_voice_timings(self):
         (self.story/'visual_identity.json').write_text(json.dumps({'cast': 'CLARA: auburn hair, navy coat.'}))
         path=self.base/'source.zip';self._zip(path)

@@ -103,6 +103,9 @@ def generate(*, runtime: Path, reference: Path, driver: Path, output: Path,
              prompt: str, seed: int = 42, width: int = 480, height: int = 848,
              frames: int = 81, execute: bool = False, accepted_license: bool = False,
              timeout: int = 7200) -> dict:
+    from studio.v823_admission import require_authoritative_execution
+    if execute is not False:
+        require_authoritative_execution(NeuralBlocked)
     spec = plan(runtime=runtime, reference=reference, driver=driver, output=output,
                 prompt=prompt, seed=seed, width=width, height=height, frames=frames)
     if not accepted_license:

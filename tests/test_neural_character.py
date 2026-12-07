@@ -1,3 +1,4 @@
+from unittest.mock import patch as fixture_patch
 import importlib.util
 import json
 import shutil
@@ -107,6 +108,7 @@ class CharacterTakeTests(unittest.TestCase):
         self.addCleanup(proof.stop)
         return self._generate(nc.ECHO, runtime, weights, self.voice, .25)
 
+    @fixture_patch('studio.v823_admission.require_authoritative_execution', new=lambda *_a, **_kw: None)  # Test-only: fixed local fixture, no real provider.
     def _generate(self, model, runtime, weights, driver, offset=0):
         with patch.object(nc, "_cuda_dtype", return_value="bfloat16"), patch.object(
                 nc, "_runtime_info", return_value={"revision": "a" * 40, "entry_sha256": "b" * 64}):
