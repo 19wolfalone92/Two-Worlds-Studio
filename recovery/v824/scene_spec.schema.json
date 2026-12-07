@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:two-worlds-studio:research:scene-spec:1",
+  "title": "V8.24 offline Scene Specification research contract",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "scene_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "fps": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120
+    },
+    "frame_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 36000
+    },
+    "resolution": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 8192
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 8192
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,80}$"
+          },
+          "registry_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "appearance": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "face": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "body_proportions": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "eyes": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "hair": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "distinctive_features": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "skin": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "anatomy_constraints": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "face",
+              "body_proportions",
+              "eyes",
+              "hair",
+              "distinctive_features",
+              "skin",
+              "anatomy_constraints"
+            ]
+          },
+          "clothing": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "asset_id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,80}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "view": {
+                  "enum": [
+                    "front",
+                    "three_quarter",
+                    "profile",
+                    "full_body",
+                    "expression"
+                  ]
+                }
+              },
+              "required": [
+                "asset_id",
+                "sha256",
+                "view"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "identity_id",
+          "registry_version",
+          "appearance",
+          "clothing",
+          "references"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 64
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "objects": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "materials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "lighting": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "shadows": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "reflections": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "atmosphere": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "object_consistency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "location",
+        "objects",
+        "materials",
+        "lighting",
+        "shadows",
+        "reflections",
+        "atmosphere",
+        "object_consistency"
+      ]
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_frame_exclusive": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "camera": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "lens_mm": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000
+              },
+              "sensor_width_mm": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000
+              },
+              "f_number": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 128
+              },
+              "focus_distance_m": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "position_m": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": -100000,
+                  "maximum": 100000
+                }
+              },
+              "target_m": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": -100000,
+                  "maximum": 100000
+                }
+              },
+              "movement": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "depth_of_field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "lens_mm",
+              "sensor_width_mm",
+              "f_number",
+              "focus_distance_m",
+              "position_m",
+              "target_m",
+              "movement",
+              "depth_of_field"
+            ]
+          },
+          "composition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "subject_motion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "continuity": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "present_subject_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,80}$"
+            },
+            "minItems": 0,
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "start_frame",
+          "end_frame_exclusive",
+          "camera",
+          "composition",
+          "subject_motion",
+          "continuity",
+          "present_subject_ids"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 256
+    },
+    "quality_constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skin_detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "hair_detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "fabric_detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "physical_motion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "anatomy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "identity_consistency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "temporal_consistency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "negative_constraints": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "skin_detail",
+        "hair_detail",
+        "fabric_detail",
+        "physical_motion",
+        "anatomy",
+        "identity_consistency",
+        "temporal_consistency",
+        "negative_constraints"
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "scene_id",
+    "description",
+    "fps",
+    "frame_count",
+    "resolution",
+    "seed",
+    "characters",
+    "environment",
+    "timeline",
+    "quality_constraints"
+  ]
+}

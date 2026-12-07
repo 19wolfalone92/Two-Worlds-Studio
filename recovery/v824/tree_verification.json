@@ -1,0 +1,24 @@
+{
+  "tree": {
+    ".github/workflows/": "8f2bf7c6f1242b52b1472e9fef8f9f7d602eda69",
+    ".github/": "7b606de37c86d715047919eb8b7202a767159d00",
+    "audio/": "48b8264654448f16ae12215f0acac3cf9dd88ffa",
+    "docs/": "dd7a7b6f2faa5d1f9d96a4892e74d75e453f662e",
+    "episodes/": "51603dd15e6aae3384e085651dca58b3d03056dd",
+    "notebooks/": "224c67b6a7c332410d025ada1cf1f93b61517bd4",
+    "ops/": "2bcf70c03a431ee1e68687bc30ce46377088ad16",
+    "projects/": "1479f767f0eed209cfd17a1de9c0995484a18355",
+    "story/": "f9099e6bac208f4f716420f8d7e8b9c48ce69a78",
+    "studio/": "51227ed8f20e619ea6a0781a5c262b15a03f4e3b",
+    "templates/": "14567e4b2b3cbba1e4ee6915b28deec38c7ffeb5",
+    "tests/fixtures/": "23f1fbd0879ead6cd5c1616ef49af9c713911739",
+    "tests/": "01a52db13cf6437d6096bd144cfd29496ccd9794",
+    "tools/": "b6ca9a73a431392044db4d7e7b428d47103074a7",
+    "/": "db9fd612106fdfe5a7aa3d55e219e2b9fbf1a983"
+  },
+  "total_rows": 697,
+  "total_bytes": 4989006,
+  "mode": "100644",
+  "source": "pinned GitHub recursive tree",
+  "manifest_sha256": "7fb369b77a4d1ece6c814bd8c6c31be7c9083c160043c7e1137cb906ad5da9cd"
+}

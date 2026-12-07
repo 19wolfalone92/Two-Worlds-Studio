@@ -1,0 +1,2 @@
+# V8.24 offline recovery
+This directory is research metadata only. It adds no execution authority, does not alter any V8.23 guarded model entry point, and must not be interpreted as a complete checkout. The original source subset is separately quarantined in the evidence archive. The Git manifest commits to the pinned original root db9fd612106fdfe5a7aa3d55e219e2b9fbf1a983. File size is externally reported metadata, not part of a Git tree hash. Full production release remains NO GO. No model invocation, credential reuse, remote writes or permit reset.

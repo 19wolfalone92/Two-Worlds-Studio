@@ -26,6 +26,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from studio.release_gate import sha256
 from studio.video_ai_plan import _reference
+from studio.v823_admission import require_authoritative_execution
 
 MODEL_FILES = {
     "wan22-5b": ("wan2.2_ti2v_5B_fp16.safetensors",
@@ -71,6 +72,7 @@ class ComfyLocal:
 
     def _read(self, path: str, *, data: bytes | None = None, content_type: str | None = None,
               maximum: int = 4 * 1024 * 1024) -> bytes:
+        require_authoritative_execution(NeuralBlocked)
         req = Request(self.origin + path, data=data,
                       headers={"Content-Type": content_type} if content_type else {},
                       method="POST" if data is not None else "GET")
@@ -87,6 +89,7 @@ class ComfyLocal:
         return result
 
     def json(self, path: str, payload: dict | None = None) -> dict:
+        require_authoritative_execution(NeuralBlocked)
         body = json.dumps(payload).encode() if payload is not None else None
         result = json.loads(self._read(path, data=body, content_type="application/json" if body else None))
         if not isinstance(result, dict):
@@ -94,6 +97,7 @@ class ComfyLocal:
         return result
 
     def upload_image(self, source: Path) -> str:
+        require_authoritative_execution(NeuralBlocked)
         # Direct multipart upload via the official /upload/image endpoint.
         boundary = "TW" + uuid.uuid4().hex
         if source.stat().st_size > 32 * 1024 * 1024:
@@ -121,6 +125,7 @@ class ComfyLocal:
         return data["name"]
 
     def submit(self, workflow: dict) -> str:
+        require_authoritative_execution(NeuralBlocked)
         result = self.json("/prompt", {"prompt": workflow, "client_id": str(uuid.uuid4())})
         ident = result.get("prompt_id")
         if result.get("error") or not isinstance(ident, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", ident):
@@ -128,6 +133,7 @@ class ComfyLocal:
         return ident
 
     def result(self, prompt_id: str, *, max_wait: int = 3600, poll_s: float = 3.) -> dict:
+        require_authoritative_execution(NeuralBlocked)
         deadline = time.monotonic() + max_wait
         while time.monotonic() < deadline:
             job = self.json("/history/" + prompt_id).get(prompt_id)
@@ -148,6 +154,7 @@ class ComfyLocal:
         raise NeuralBlocked("ComfyUI generation exceeded its timeout (job may still run; inspect the server)")
 
     def download_video(self, job: dict, destination: Path) -> dict:
+        require_authoritative_execution(NeuralBlocked)
         candidates = []
         for node in job.get("outputs", {}).values():
             if not isinstance(node, dict):
@@ -325,6 +332,8 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
              frames: int, steps: int, timeout: int, execute: bool,
              accepted_license: bool = False, template: Path | None = None,
              bindings: Path | None = None, client: ComfyLocal | None = None) -> dict:
+    if execute is not False:
+        require_authoritative_execution(NeuralBlocked)
     if model not in MODEL_FILES:
         raise ValueError("Unsupported reviewed model")
     reference, output = Path(reference).resolve(), Path(output).absolute()

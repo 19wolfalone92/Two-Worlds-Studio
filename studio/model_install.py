@@ -97,6 +97,8 @@ def install(model: str, root: Path, *, accept_license: bool, execute: bool) -> d
         return {"status": "OFFLINE_INVENTORY", **report}
     if not accept_license:
         raise PermissionError("Accept official weight licence before staging real checkpoint files")
+    from studio.v823_admission import require_authoritative_execution
+    require_authoritative_execution(PermissionError)
     try:
         from huggingface_hub import HfApi, hf_hub_download
     except ImportError as exc:
