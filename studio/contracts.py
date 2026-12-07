@@ -61,8 +61,25 @@ class VisualCharacter(StudioModel):
     reference_file: str | None = None
 
 
-class VisualBible(StudioModel):
-    schema: Literal[1]
+class VersionedStudioModel(StudioModel):
+    # Preserve the on-disk JSON key and legacy instance accessor without a
+    # field named after BaseModel.schema(). Explicit aliases support v2.7+.
+    schema_version: Literal[1] = Field(alias="schema")
+
+    @property
+    def schema(self) -> Literal[1]:
+        return self.schema_version
+
+    def model_dump(self, **kwargs):
+        kwargs.setdefault("by_alias", True)
+        return super().model_dump(**kwargs)
+
+    def model_dump_json(self, **kwargs):
+        kwargs.setdefault("by_alias", True)
+        return super().model_dump_json(**kwargs)
+
+
+class VisualBible(VersionedStudioModel):
     visual_style: str = Field(min_length=10)
     composition: str = Field(min_length=10)
     negative: str = Field(min_length=1)
@@ -82,8 +99,7 @@ class IdentityBody(StudioModel):
     references: list[IdentityReference] = Field(default_factory=list)
 
 
-class IdentityRegistry(StudioModel):
-    schema: Literal[1]
+class IdentityRegistry(VersionedStudioModel):
     bodies: dict[str, IdentityBody] = Field(min_length=1)
 
 

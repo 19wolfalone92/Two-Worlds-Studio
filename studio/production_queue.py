@@ -33,27 +33,41 @@ def private_path(path: Path) -> Path:
     return path
 
 
+class QueueConnection(sqlite3.Connection):
+    """A queue context owns its connection; exit commits/rolls back, then closes."""
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def open_queue(path: Path) -> sqlite3.Connection:
     path = private_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=15, isolation_level=None)
-    db.execute("PRAGMA busy_timeout=15000")
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("""
-    CREATE TABLE IF NOT EXISTS studio_jobs (
-      job_id TEXT PRIMARY KEY,
-      kind TEXT NOT NULL,
-      payload_sha256 TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'waiting',
-      attempts INTEGER NOT NULL DEFAULT 0,
-      retry_at REAL NOT NULL DEFAULT 0,
-      lease_owner TEXT,
-      lease_until REAL,
-      result_sha256 TEXT,
-      failure_reason TEXT,
-      updated_at REAL NOT NULL
-    )""")
-    db.execute("CREATE INDEX IF NOT EXISTS studio_jobs_ready ON studio_jobs(status,retry_at)")
+    db = sqlite3.connect(path, timeout=15, isolation_level=None, factory=QueueConnection)
+    try:
+        db.execute("PRAGMA busy_timeout=15000")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS studio_jobs (
+          job_id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          payload_sha256 TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'waiting',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          retry_at REAL NOT NULL DEFAULT 0,
+          lease_owner TEXT,
+          lease_until REAL,
+          result_sha256 TEXT,
+          failure_reason TEXT,
+          updated_at REAL NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS studio_jobs_ready ON studio_jobs(status,retry_at)")
+    except BaseException:
+        db.close()
+        raise
     return db
 
 

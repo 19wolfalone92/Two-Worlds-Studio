@@ -29,19 +29,19 @@ class EchoLedger:
         if len(self.jobs)!=15:raise QueueBlocked('Exactly fifteen unique jobs per independent account required')
         path=safe_private_path(path);path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.path=path;self.db=sqlite3.connect(path,timeout=15,isolation_level=None)
-        self.db.execute('PRAGMA journal_mode=WAL');self.db.execute('PRAGMA synchronous=FULL');path.chmod(0o600)
-        self.db.executescript('''
-        CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,scene TEXT NOT NULL,segment_index INTEGER NOT NULL,
-            context_sha256 TEXT NOT NULL,conditioning_png_sha256 TEXT,state TEXT NOT NULL DEFAULT 'PENDING',nonce TEXT UNIQUE,
-            execution_ref TEXT,mp4_sha256 TEXT UNIQUE,tail_png_sha256 TEXT UNIQUE,tail_rgb_sha256 TEXT,
-            gpu_seconds REAL,physical_gpu_index INTEGER,UNIQUE(scene,segment_index));
-        CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY,job_id TEXT NOT NULL,
-            state TEXT NOT NULL,created_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-        ''')
-        # Existing private checkpoints remain readable. Pending preparations
-        # from the first schema have no reservations or spent GPU time.
         try:
+            self.db.execute('PRAGMA journal_mode=WAL');self.db.execute('PRAGMA synchronous=FULL');path.chmod(0o600)
+            self.db.executescript('''
+            CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,scene TEXT NOT NULL,segment_index INTEGER NOT NULL,
+                context_sha256 TEXT NOT NULL,conditioning_png_sha256 TEXT,state TEXT NOT NULL DEFAULT 'PENDING',nonce TEXT UNIQUE,
+                execution_ref TEXT,mp4_sha256 TEXT UNIQUE,tail_png_sha256 TEXT UNIQUE,tail_rgb_sha256 TEXT,
+                gpu_seconds REAL,physical_gpu_index INTEGER,UNIQUE(scene,segment_index));
+            CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY,job_id TEXT NOT NULL,
+                state TEXT NOT NULL,created_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            ''')
+            # Existing private checkpoints remain readable. Pending preparations
+            # from the first schema have no reservations or spent GPU time.
             with self.transaction():
                 if 'estimated_gpu_seconds' not in {r[1] for r in self.db.execute('PRAGMA table_info(jobs)')}:
                     self.db.execute('ALTER TABLE jobs ADD COLUMN estimated_gpu_seconds REAL')

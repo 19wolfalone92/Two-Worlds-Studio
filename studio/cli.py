@@ -22,6 +22,7 @@ ENGINES = {
     "qwen": "studio.russian_qwen_tts",
     "batch": "studio.triptych_batch",
     "master": "studio.hybrid_master",
+    "landscape-master": "studio.landscape_master",
     "lipsync": "studio.lipsync",
     "blender": "studio.blender_clip",
     "character": "studio.neural_character",

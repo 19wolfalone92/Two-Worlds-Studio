@@ -46,11 +46,12 @@ class EchoLedgerTests(unittest.TestCase):
  def test_parallel_open_of_legacy_schema_and_snapshot_no_overwrite(self):
   from concurrent.futures import ThreadPoolExecutor
   from sqlite3 import connect
+  from contextlib import closing
   from threading import Barrier
   with tempfile.TemporaryDirectory() as t:
    root=Path(t); db=root/'ledger.sqlite'
    EchoLedger(db,'owner').close()
-   with connect(db) as connection:
+   with closing(connect(db)) as connection, connection:
     connection.execute('ALTER TABLE jobs DROP COLUMN estimated_gpu_seconds')
    barrier=Barrier(2)
    def compete():

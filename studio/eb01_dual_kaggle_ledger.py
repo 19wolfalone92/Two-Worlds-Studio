@@ -45,20 +45,20 @@ class Ledger:
         path=safe_private_path(path);path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.account=account
         self.connection=sqlite3.connect(path,timeout=15,isolation_level=None)
-        self.connection.execute('PRAGMA journal_mode=WAL')
-        self.connection.execute('PRAGMA synchronous=FULL')
-        path.chmod(0o600)
-        self.connection.executescript('''
-        CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,scene TEXT NOT NULL,
-          segment_index INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'PENDING',
-          nonce TEXT UNIQUE,kernel_ref TEXT,mp4_sha256 TEXT,next_png_sha256 TEXT,
-          gpu_seconds REAL,UNIQUE(scene,segment_index));
-        CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY,job_id TEXT NOT NULL,
-          state TEXT NOT NULL,created_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-        ''')
-        doc=production_manifest()
         try:
+            self.connection.execute('PRAGMA journal_mode=WAL')
+            self.connection.execute('PRAGMA synchronous=FULL')
+            path.chmod(0o600)
+            self.connection.executescript('''
+            CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,scene TEXT NOT NULL,
+              segment_index INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'PENDING',
+              nonce TEXT UNIQUE,kernel_ref TEXT,mp4_sha256 TEXT,next_png_sha256 TEXT,
+              gpu_seconds REAL,UNIQUE(scene,segment_index));
+            CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY,job_id TEXT NOT NULL,
+              state TEXT NOT NULL,created_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            ''')
+            doc=production_manifest()
             with self.transaction():
                 for key,value in {'account':account,'manifest_sha256':doc['manifest_sha256']}.items():
                     old=self.connection.execute('SELECT value FROM metadata WHERE key=?',(key,)).fetchone()
