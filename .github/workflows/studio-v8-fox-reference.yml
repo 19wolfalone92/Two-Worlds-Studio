@@ -1,0 +1,122 @@
+name: Studio V8 - one private FLUX fox reference (free GPU)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v8-fox-reference.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: wolf19loner92
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Syntax check worker and install official Kaggle CLI
+        run: |
+          python -m py_compile tools/studio_v8_fox_reference.py
+          python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" "Pillow>=10,<12"
+      - name: Look for existing model outputs without downloading weights
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,os,subprocess,re,time
+          from pathlib import Path
+          owner=os.environ["KAGGLE_USERNAME"]
+          candidates=["two-worlds-factory-404208a4a792","two-worlds-factory-5c6d23fa83f5",
+                      "two-worlds-factory-43b39d6e4a2e","two-worlds-factory-455f9378be7c"]
+          selected=""
+          report=[]
+          for slug in candidates:
+              result=subprocess.run(["kaggle","kernels","files",owner+"/"+slug,"--format","json","--page-size","200"],
+                        capture_output=True,text=True,timeout=60)
+              if result.returncode:
+                  body=(result.stdout+result.stderr).lower()
+                  if "429" in body or "too many requests" in body:raise SystemExit("KAGGLE_RATE_LIMIT_STOP")
+                  if "404" in body or "not found" in body:
+                      report.append({"slug":slug,"state":"NOT_FOUND"});continue
+                  raise SystemExit("KAGGLE_CACHE_INVENTORY_FAILED")
+              try:
+                  rows=json.loads(result.stdout)
+              except Exception:
+                  raise SystemExit("KAGGLE_CACHE_JSON_UNREADABLE")
+              if isinstance(rows,dict):
+                  rows=rows.get("files",rows.get("result"))
+              if not isinstance(rows,list):raise SystemExit("KAGGLE_CACHE_SCHEMA_UNKNOWN")
+              paths=[str(x.get("name",x.get("fileName",x.get("path","")))) for x in rows if isinstance(x,dict)]
+              model_index=any(p.endswith("/image/model_index.json") for p in paths)
+              shard_dirs=all(any("/image/"+d+"/" in p for p in paths) for d in ("transformer","text_encoder","vae"))
+              report.append({"slug":slug,"listed":len(paths),"model_index":model_index,"weight_dirs":shard_dirs})
+              if model_index and shard_dirs:
+                  selected=owner+"/"+slug
+                  break
+              time.sleep(3)
+          print("V8_MODEL_CACHE_METADATA",json.dumps(report))
+          print("V8_CACHE_SELECTED",selected or "NONE_CONFIRMED")
+          with open(os.environ["GITHUB_ENV"],"a") as f:f.write("V8_CACHE_SLUG="+selected+"\n")
+          PY
+      - name: Build unique private GPU job (one image, no animation)
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          cache=os.environ.get("V8_CACHE_SLUG","")
+          owner=os.environ["KAGGLE_USERNAME"]
+          slug="studio-v8-fox-reference-"+os.environ["GITHUB_RUN_ID"]
+          d=Path(os.environ["RUNNER_TEMP"])/"studio-v8-worker";d.mkdir()
+          source=Path("tools/studio_v8_fox_reference.py").read_text()
+          if source.count("__V8_CACHE_SLUG__")!=1:raise SystemExit("BAD_CACHE_PLACEHOLDER")
+          worker=source.replace("__V8_CACHE_SLUG__",cache)
+          compile(worker,"kernel_main.py","exec")
+          (d/"kernel_main.py").write_text(worker)
+          meta={"id":owner+"/"+slug,"title":slug,"code_file":"kernel_main.py",
+                "language":"python","kernel_type":"script","is_private":"true",
+                "enable_gpu":"true","enable_internet":"true","machine_shape":"NvidiaTeslaT4",
+                "dataset_sources":[],"competition_sources":[],"kernel_sources":[cache] if cache else [],"model_sources":[]}
+          (d/"kernel-metadata.json").write_text(json.dumps(meta,indent=2))
+          with open(os.environ["GITHUB_ENV"],"a") as f:f.write("V8_KERNEL="+meta["id"]+"\n")
+          print("V8_PRIVATE_KERNEL",meta["id"])
+          PY
+      - name: Submit exactly one private free Kaggle GPU reference job
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_API_TOKEN"
+          kaggle kernels push -p "$RUNNER_TEMP/studio-v8-worker" --timeout 3600 --accelerator NvidiaTeslaT4
+          echo "V8_GPU_SUBMISSION_ACCEPTED_BY_CLI"
+      - name: Poll existing kernel only, no resubmission
+        shell: bash
+        run: |
+          python -m studio.kaggle_api poll --kernel "$V8_KERNEL" --timeout 3300 --interval 180
+      - name: Read and verify private reference and receipt, never publish media
+        if: success()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/v8-private-output"
+          kaggle kernels output "$V8_KERNEL" -p "$RUNNER_TEMP/v8-private-output" --file-pattern "^(v8_fox_reference[.]png|v8_reference_receipt[.]json)$" --page-size 200
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from PIL import Image
+          d=Path(os.environ["RUNNER_TEMP"])/"v8-private-output"
+          p=d/"v8_fox_reference.png";r=json.loads((d/"v8_reference_receipt.json").read_text())
+          with Image.open(p) as im:
+              assert im.size==(576,1024)
+              im.verify()
+          assert r["stage"]=="REFERENCE_REVIEW_REQUIRED" and r["inference_performed"] and not r["owner_artistic_approval"]
+          with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==r["image_sha256"]
+          allowed=("stage","model","model_revision","seed","width","height","steps","dtype","offload","gpu","ram_bytes","disk_free_bytes","cache_reused","cache_upstream_verified","image_sha256","image_bytes","peak_allocated_bytes","peak_reserved_bytes","elapsed_s","inference_performed","owner_artistic_approval","published")
+          print("V8_REFERENCE_VERIFIED",json.dumps({k:r.get(k) for k in allowed},sort_keys=True))
+          PY
+      - name: Keep private Kaggle notebook, remove runner media
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/studio-v8-worker" "$RUNNER_TEMP/v8-private-output"

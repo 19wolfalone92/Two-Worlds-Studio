@@ -1,0 +1,68 @@
+name: Studio V8.7 authorized encrypted recovery (CPU only)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v87-recover.yml"]
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+      - name: Recover authenticated capsule and rewrap content key only
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/v87-key" "$RUNNER_TEMP/v87-wrapped"
+          kaggle datasets download -d wolf19loner92/studio-v83-private-staging-47495155479 -p "$RUNNER_TEMP/v87-key" --unzip >/dev/null 2>&1
+          python - <<'PY'
+          import contextlib,io,json,base64,hashlib,os
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization,hashes
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.exceptions import InvalidTag
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          sha=lambda x:hashlib.sha256(x).hexdigest()
+          root=Path(os.environ["RUNNER_TEMP"])
+          ds="wolf19loner92/studio-v83-private-staging-47495155479"
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();rows=api.dataset_list(mine=True,search="studio-v83-private-staging-47495155479")
+          m=[x for x in rows if getattr(x,"ref",None)==ds]
+          assert len(m)==1 and (getattr(m[0],"is_private",None) is True or m[0].to_dict().get("isPrivate") is True)
+          staging=serialization.load_pem_private_key((root/"v87-key/transport_private.pem").read_bytes(),None)
+          assert sha(staging.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo))=="86b220fc3cfcfde55a0cd522068f42e1641fb83b95843fb9e72321dcc809fe1d"
+          request=json.loads("{\"capsule\":\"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\",\"wrapped\":\"cs1cVSbd4bB/DcBHDU1CAjSbffvPgfaaEd7uRDvJweALNAj86KMjqtk7en6n76dS6NIAYtCgo173u6XciCJZdoh+8Wj9VvzVskdiuIF7qQyPjUC97VoJOvvH779f4zIvFmqZIWTYztMIQ9+arP3F9ShVAKAfJYXTEOMgtbbGGQHchDsug7LAOmvQf18Ulz8kTP5cDKxXQXGrtfZTYvjY6Z3xIlQRWy2g/Nm672AfwzMinmqUnaUO1+vXeBBs9uW5OMlHqeA+KqWLtSIMDAxPQAYde1VDCshaNis9XP6KyyasZTHas+LF4xOU2M1CtJnn1WTf5OCGBiZVlGHHO2RfQxKz0hlKZaOdgdv5Afyu/0k9QCvQyq9p0lJGwX9x0Xavo8ve/QL7BUvVhO5Z70+ZIYhK8Hlur8ZgnnGbXJHU3eQPoD3BmNaVpFk6qSvZz1bn8Fw0HaytNOs6clrBdrIeiRqmGZbamxANKyeYtHclt1pEGVqqWKWDBpLhghOJTBm6\",\"old_public_sha256\":\"06e3a45c9c25dac3ae0af34cef6205df7ab46c246891d1af9160c778748f5895\",\"new_public\":\"-----BEGIN PUBLIC KEY-----\\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEArJvOg/XWWzhFzXkTQONl\\nHtH0KQTqntiuCVQ62X9zOFVlKCWZcQBwJvhcG7iYH0/v64RSkFjnc/8zcAAf1hzd\\n+fiWk0cFcIwNQsOmEt0Wyfm8v+76ddka4vvnzY/vZEa7W8cuJXysbVb9qOjyVUcC\\nRLY5m5lWC42F+KzNUSmBKuf+l2c7lGYfk4eYia18ZoSZ1jJx2xIubLHV0T8OV7xb\\nHcMtKBBeeTaqzCStRjJ8rQ2fIVHTQSfxTd9WUBDuD5wgW2iykwF2k0nM+tvDp9ph\\nl6WNHbvVus4RnS7NteHNFgxERBLf085QsD0Wd5RNvdETPtDvN/L0spcQ0PPo1EXm\\n95ugHKgH9SqeUSS3jCKwN+BvsdrHfTxLYXoBEMF1/rB8poUWg923bCusaH87Wdfe\\n8Q2QXKwjPjjvEkzLb/njvSICC1MV2LyFUgJ5MNpar+EB+t6aptxYi4fEZGjfwozd\\nGY4X6Ast0CDB7SyRC7+4o3Fyf/z6i1sQzQbSzGN3CyNpAgMBAAE=\\n-----END PUBLIC KEY-----\\n\"}")
+          cap=base64.b64decode(request["capsule"],validate=True)
+          assert sha(cap)=="068f5484f1c1265cfa987b0b90875bf8e76b01a04a929b5aad665d78f5cd2780"
+          oaep=padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)
+          aes=staging.decrypt(cap[:384],oaep)
+          # Known capsule framing; authenticate against bounded versioned context labels.
+          candidates=[b"TWS-V86-KEY-RECOVERY",b"TWS-V86-RECOVERY-CAPSULE",b"TWS-V86-RESULT-RECOVERY",b"TWS-V86-RETURN-KEY",b"TWS-V86-RECOVERY",b"TWS-V86-RETURN-KEY-RECOVERY",b"TWS-V86-PRIVATE-KEY",b"TWS-V86-RECOVERY-KEY",b"TWS-V86-RESULT-KEY",b"TWS-V86-KEY-CAPSULE",b"TWS-V86-FULL-RESULT-KEY",b"TWS-V86-FULL-RESULT-RECOVERY",b"TWS-V86-KEY",b"TWS-V86-RESULT-RECOVERY-CAPSULE",b"TWS-V86-PRIVATE-RECOVERY",b"TWS-V86-FULL-CPU-KEY",b"TWS-V86-FULL-CPU-RECOVERY",b"TWS-V86-CAPSULE",b"TWS-V86-FULL-RESULT",b"TWS-V86-FULL-CPU",None,b""]
+          recovered=None
+          for aad in candidates:
+              try:recovered=AESGCM(aes).decrypt(cap[384:396],cap[396:],aad);break
+              except InvalidTag:pass
+          assert recovered is not None,"CAPSULE_AUTHENTICATION_CONTEXT_NOT_FOUND"
+          old=serialization.load_pem_private_key(recovered,None)
+          assert sha(old.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))==request["old_public_sha256"]
+          content=old.decrypt(base64.b64decode(request["wrapped"],validate=True),oaep);assert len(content)==32
+          public=serialization.load_pem_public_key(request["new_public"].encode())
+          sealed=public.encrypt(content,oaep)
+          (root/"v87-wrapped/rewrapped.bin").write_bytes(sealed)
+          print("V87_AUTHENTICATED_RECOVERY_OK",sha(sealed))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v87-rewrapped-content-key
+          path: ${{ runner.temp }}/v87-wrapped/rewrapped.bin
+          retention-days: 1
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/v87-key" "$RUNNER_TEMP/v87-wrapped"

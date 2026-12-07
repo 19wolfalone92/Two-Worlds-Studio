@@ -1,0 +1,273 @@
+name: Studio V8.6 one full overlap8 decode (CPU only)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v86-full-cpu.yml"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: studio-v86-full-cpu-once
+  cancel-in-progress: false
+jobs:
+  decode:
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Exclusive run and measured free CPU resource gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "V86_ROOT=$RUNNER_TEMP/v86-private" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/v86-private"/{results,key,inputs,sealed}
+          python - <<'PY'
+          import json,os,shutil,subprocess
+          from pathlib import Path
+          r=os.environ["GITHUB_REPOSITORY"];current=int(os.environ["GITHUB_RUN_ID"])
+          x=json.loads(subprocess.check_output(["gh","api",f"repos/{r}/actions/workflows/studio-v86-full-cpu.yml/runs?per_page=100"],text=True))
+          assert x["total_count"]==1 and x["workflow_runs"][0]["id"]==current,"DUPLICATE_OR_PREVIOUS_ATTEMPT_STOP"
+          mem={}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              if line.startswith(("MemTotal:","MemAvailable:")):
+                  k,v=line.split(":",1);mem[k]=int(v.split()[0])*1024
+          root=Path(os.environ["RUNNER_TEMP"])/"v86-private"
+          d={"cpu_count":os.cpu_count(),"ram":mem,"disk_free_bytes":shutil.disk_usage(root).free,"workflow_timeout_min":240,"decode_watchdog_s":11400,"estimated_decode_s":6463.551316372498,"gpu":False,"exclusive_run":current}
+          assert d["cpu_count"]>=4 and mem["MemAvailable"]>=12*1024**3 and d["disk_free_bytes"]>=12*1024**3
+          (root/"results/resource_preflight.json").write_text(json.dumps(d,indent=2))
+          print("V86_RESOURCE_GATE",json.dumps(d))
+          PY
+      - name: Verify FFmpeg and ffprobe before input retrieval
+        run: |
+          set -euo pipefail
+          if ! command -v ffprobe || ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffprobe -version > "$V86_ROOT/results/ffprobe_preflight.txt"
+          ffmpeg -version > "$V86_ROOT/results/ffmpeg_preflight.txt"
+          sed -n '1p' "$V86_ROOT/results/ffprobe_preflight.txt"
+          sed -n '1p' "$V86_ROOT/results/ffmpeg_preflight.txt"
+          python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+      - name: Decrypt authorized private worker and stage exact existing inputs
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          kaggle datasets download -d wolf19loner92/studio-v83-private-staging-47495155479 -p "$V86_ROOT/key" --unzip >/dev/null 2>&1 || { echo V86_PRIVATE_KEY_DATASET_READ_FAILED; exit 2; }
+          python - <<'PY'
+          import base64,contextlib,hashlib,io,json,os,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          root=Path(os.environ["V86_ROOT"]);ds="wolf19loner92/studio-v83-private-staging-47495155479"
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();rows=api.dataset_list(mine=True,search="studio-v83-private-staging-47495155479")
+          m=[x for x in rows if getattr(x,"ref",None)==ds]
+          assert len(m)==1 and (getattr(m[0],"is_private",None) is True or m[0].to_dict().get("isPrivate") is True)
+          key=serialization.load_pem_private_key((root/"key/transport_private.pem").read_bytes(),password=None)
+          assert sha(key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo))=="86b220fc3cfcfde55a0cd522068f42e1641fb83b95843fb9e72321dcc809fe1d"
+          enc=base64.b64decode(Path("ops/v86_full_cpu_encrypted.b64").read_text(),validate=True)
+          assert sha(enc)=="53d3aa872a474d79e3d145eba60202e0fe000724d5bc32f0660b51d3e8cde6d4"
+          aes=key.decrypt(enc[:384],padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          raw=AESGCM(aes).decrypt(enc[384:396],enc[396:],b"TWS-V86-FULL-CPU")
+          assert sha(raw)=="17b9cf7c042de0a4d9661ce4dd26538a32b45f4fcdb50bbb4626bd52f7e659ec"
+          expected={
+            "full_decode_cpu.py":"e7a69e26a3a03508a2cb3e69c8fb3b9b7b2e9a00dcad5506a3e00887191312f6",
+            "verify_full.py":"19dd745c58a2f6044c798f9d25569141ac78475741a13fd3b7084ff6463f688d",
+            "measure.py":"dc756e12054a148c83b2902cfd71e5052fd295e769fded5e45430eecdd77ddf1",
+            "baseline.json":"7895f001f9d5e160d1c9c86ad4eb3b6664c40e39ea06f8ab63b5ac4da85b28fc",
+            "contract.json":"bfe654e850c4deacd197ac9c756d7465b2cb97ba5c4700820f630c365d43e9e4",
+            "geometry.json":"2bbc756ed8432e8acfd3375abd5f9af1194f6b6a298268cf81d5906c1e0afcfe",
+            "vae_graph_original.json":"f2cc3e5fb7c7d6795835729c09ea0338585476384d3a02472ae3487dfbae8955",
+            "vae_graph_overlap8_proposed.json":"3c27a63fb1dacf7448d245507d318b68ef7466c4bec2629611e483d1c92f5f84",
+            "return_public.pem":"06e3a45c9c25dac3ae0af34cef6205df7ab46c246891d1af9160c778748f5895"}
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert set(z.namelist())==set(expected) and z.testzip() is None
+              for n,h in expected.items():assert sha(z.read(n))==h
+              z.extractall(root)
+          for n in ("full_decode_cpu.py","verify_full.py","measure.py"):compile((root/n).read_text(),n,"exec")
+          print("V86_EXACT_PRIVATE_WORKER_PROTOCOL_MATCH")
+          PY
+          rm -rf "$V86_ROOT/key"
+          kernel=wolf19loner92/studio-v83-wan-pilot-47495568841
+          status="$(kaggle kernels status "$kernel")"
+          [[ "$status" == *"KernelWorkerStatus.COMPLETE"* ]]
+          kaggle kernels output "$kernel/1" -p "$V86_ROOT/inputs" --file-pattern '^(v82_fox_wan_pilot[.]mp4|v83_recovery/v82_verified[.]latent|v83_recovery/v83_latent_manifest[.]json)$' --page-size 200 >"$V86_ROOT/results/input_staging.log" 2>&1 || { echo V86_INPUT_READ_FAILED; exit 3; }
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          d=Path(os.environ["V86_ROOT"])/"inputs"
+          expected={"v82_fox_wan_pilot.mp4":(1953879,"cb09e7407e50826b47b7146f34014429b20675e9d4ba2362d99cc10680c73231"),"v83_recovery/v82_verified.latent":(5753560,"ba02e2134d043a153ea444b5bfc6494190b617fb35c82247474616d352e72d1c"),"v83_recovery/v83_latent_manifest.json":(909,"d302dd14933c810110cdcb2aa0de33dc38d2d95dcc74f54953f60a0c33f76b48")}
+          for n,(size,h) in expected.items():
+              p=d/n;assert p.stat().st_size==size and hashlib.sha256(p.read_bytes()).hexdigest()==h
+          print("V86_INPUTS_SHA_MATCH_3_OF_3_NO_NEW_KERNEL")
+          PY
+      - name: Install pinned CPU runtime and VAE only
+        run: |
+          set -euo pipefail
+          git init "$V86_ROOT/ComfyUI"
+          git -C "$V86_ROOT/ComfyUI" fetch --depth 1 https://github.com/Comfy-Org/ComfyUI.git 66c6fd4c0416e0db7b2d86df626ee7fb5b6b0d68
+          git -C "$V86_ROOT/ComfyUI" checkout --detach FETCH_HEAD
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.11.0+cpu" torchvision
+          python -m pip install -q -r "$V86_ROOT/ComfyUI/requirements.txt" huggingface_hub "opencv-python-headless>=4.13,<4.14"
+          python - <<'PY'
+          import torch,cv2,av
+          assert torch.__version__=="2.11.0+cpu" and not torch.cuda.is_available()
+          print("V86_CPU_RUNTIME",torch.__version__,cv2.__version__,av.__version__)
+          PY
+          python - <<'PY'
+          import os,hashlib
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          p=Path(hf_hub_download(repo_id="Comfy-Org/Wan_2.2_ComfyUI_Repackaged",filename="split_files/vae/wan2.2_vae.safetensors",revision="5df3a4a3ed0628002308022198249dbbbd045d09"))
+          with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+          assert p.stat().st_size==1409400960
+          target=Path(os.environ["V86_ROOT"])/"ComfyUI/models/vae/wan2.2_vae.safetensors";target.parent.mkdir(parents=True,exist_ok=True)
+          target.symlink_to(p)
+          print("V86_VAE_SHA_MATCH")
+          PY
+      - name: Disposable encoder API smoke test (not neural inference)
+        run: |
+          cd "$V86_ROOT/ComfyUI"
+          python - <<'PY' > "$V86_ROOT/results/encoder_smoke.log" 2>&1
+          import os,sys,torch,json,subprocess
+          from pathlib import Path
+          sys.argv=["smoke","--cpu","--cpu-vae","--fp32-vae","--disable-auto-launch"]
+          import comfy.options
+          comfy.options.enable_args_parsing()
+          from comfy_extras.nodes_video import CreateVideo
+          from comfy_api.latest import Types
+          root=Path(os.environ["V86_ROOT"]);p=root/"synthetic_encoder_smoke.mp4"
+          x=torch.zeros((2,32,32,3),dtype=torch.float32)
+          video=CreateVideo.execute(images=x,fps=24.0).result[0]
+          video.save_to(str(p),format=Types.VideoContainer("mp4"),codec=Types.VideoCodec("auto"),metadata={"prompt":{}},crf=None)
+          v=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=color_range,color_space,color_transfer,color_primaries,pix_fmt","-of","json",str(p)]))["streams"][0]
+          assert all(v.get(k)==val for k,val in {"color_range":"tv","color_space":"bt709","color_transfer":"iec61966-2-1","color_primaries":"bt709","pix_fmt":"yuv420p"}.items()),v
+          (root/"results/encoder_smoke.json").write_text(json.dumps({"synthetic_only":True,"color":v,"pass":True}))
+          p.unlink()
+          PY
+          echo V86_ENCODER_COLOR_SMOKE_PASS
+      - name: Single full CPU decode with bounded resource watchdog
+        timeout-minutes: 195
+        run: |
+          python - <<'PY'
+          import json,os,signal,subprocess,time,shutil
+          from pathlib import Path
+          root=Path(os.environ["V86_ROOT"]);res=root/"results"
+          def available():
+              for line in Path("/proc/meminfo").read_text().splitlines():
+                  if line.startswith("MemAvailable:"):return int(line.split()[1])*1024
+          def rss(pid):
+              try:
+                  for line in (Path("/proc")/str(pid)/"status").read_text().splitlines():
+                      if line.startswith("VmRSS:"):return int(line.split()[1])*1024
+              except FileNotFoundError:pass
+              return 0
+          assert available()>=10*1024**3 and shutil.disk_usage(root).free>=4*1024**3
+          t=time.monotonic();reason=None;last=-1;peak=0;minavail=available()
+          with (res/"worker.log").open("wb") as log,(res/"watchdog.jsonl").open("w") as w:
+              p=subprocess.Popen(["python",str(root/"full_decode_cpu.py")],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+              while p.poll() is None:
+                  a=available();r=rss(p.pid);elapsed=time.monotonic()-t;disk=shutil.disk_usage(root).free;peak=max(peak,r);minavail=min(minavail,a)
+                  q={}
+                  try:q=json.loads((res/"receipt.json").read_text())
+                  except (OSError,ValueError):pass
+                  done=sum(x.get("state")=="COMPLETE" for x in q.get("tile_trace",[]))
+                  w.write(json.dumps({"elapsed_s":elapsed,"available_bytes":a,"rss_bytes":r,"disk_free_bytes":disk,"completed_tiles":done,"stage":q.get("stage")})+"\n");w.flush()
+                  if done!=last:print("V86_PROGRESS",json.dumps({"completed":done,"expected":90,"elapsed_s":round(elapsed,2),"rss_bytes":r,"available_bytes":a}),flush=True);last=done
+                  if a<2.5*1024**3 or r>11*1024**3:reason="MEMORY_SAFETY_STOP"
+                  if disk<2*1024**3:reason="DISK_SAFETY_STOP"
+                  if elapsed>11400:reason="TIME_BUDGET_STOP"
+                  if reason:
+                      os.killpg(p.pid,signal.SIGTERM)
+                      try:p.wait(timeout=10)
+                      except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.wait()
+                      break
+                  time.sleep(3)
+              rc=p.wait()
+          result={"exit":rc,"reason":reason,"elapsed_s":time.monotonic()-t,"peak_sampled_rss_bytes":peak,"min_available_bytes":minavail,"gpu":False}
+          (res/"watchdog_result.json").write_text(json.dumps(result,indent=2));print("V86_DECODE_EXIT",json.dumps(result))
+          if rc:raise SystemExit(1)
+          PY
+      - name: Independent full 49-frame QA with frozen method
+        timeout-minutes: 10
+        run: |
+          python "$V86_ROOT/verify_full.py"
+      - name: Seal verified complete outputs or confirmed partial tiles
+        if: always()
+        timeout-minutes: 15
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,re,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=Path(os.environ["V86_ROOT"]);res=root/"results"
+          if not (root/"return_public.pem").is_file():raise SystemExit(0)
+          def sha(p):
+              with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+          q=json.loads((res/"receipt.json").read_text()) if (res/"receipt.json").exists() else {}
+          files=[f for f in res.iterdir() if f.is_file() and f.suffix not in (".tmp",".npy",".mp4")]
+          # Input staging logs may include transport details; never export them.
+          files=[f for f in files if f.name!="input_staging.log"]
+          for n,k in (("precodec_f32.npy","precodec_f32"),("precodec_rgb24.npy","precodec_rgb24"),("v86_overlap8.mp4",None)):
+              f=res/n
+              if not f.is_file():continue
+              expected=q.get(k,{}).get("sha256") if k else q.get("mp4_sha256")
+              if expected and sha(f)==expected:files.append(f)
+          for row in q.get("tile_trace",[]):
+              if row.get("state")!="COMPLETE":continue
+              f=res/"tiles"/("%03d.npy"%row["index"])
+              if f.is_file() and sha(f)==row["raw_tile"]["sha256"]:files.append(f)
+          for n in ("contract.json","geometry.json","vae_graph_original.json","vae_graph_overlap8_proposed.json"):
+              if (root/n).is_file():files.append(root/n)
+          if not files:raise SystemExit(0)
+          names={}
+          for f in files:
+              name=str(f.relative_to(res)) if f.is_relative_to(res) else "protocol/"+f.name
+              names[name]={"bytes":f.stat().st_size,"sha256":sha(f)}
+          (res/"sealed_inventory.json").write_text(json.dumps(names,indent=2))
+          plain=root/"result.zip"
+          with zipfile.ZipFile(plain,"w",zipfile.ZIP_DEFLATED,compresslevel=1) as z:
+              for f in files:z.write(f,str(f.relative_to(res)) if f.is_relative_to(res) else "protocol/"+f.name)
+              z.write(res/"sealed_inventory.json","sealed_inventory.json")
+          with zipfile.ZipFile(plain) as z:assert z.testzip() is None
+          public=serialization.load_pem_public_key((root/"return_public.pem").read_bytes())
+          k=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          wrapped=public.encrypt(k,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          out=root/"sealed";(out/"wrapped_key.bin").write_bytes(wrapped)
+          enc=Cipher(algorithms.AES(k),modes.GCM(nonce)).encryptor();enc.authenticate_additional_data(b"TWS-V86-FULL-RESULT")
+          with plain.open("rb") as src,(out/"sealed.bin").open("wb") as dst:
+              dst.write(nonce)
+              for chunk in iter(lambda:src.read(4*1024**2),b""):dst.write(enc.update(chunk))
+              dst.write(enc.finalize());dst.write(enc.tag)
+          print("V86_SEALED_RESULT",json.dumps({"sealed_sha256":sha(out/"sealed.bin"),"private_zip_sha256":sha(plain),"files":len(names),"stage":q.get("stage"),"completed_tiles":sum(x.get("state")=="COMPLETE" for x in q.get("tile_trace",[])),"gpu":False}))
+          PY
+      - name: Upload encrypted result only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v86-encrypted-full-cpu
+          path: ${{ runner.temp }}/v86-private/sealed/*
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: warn
+      - if: always()
+        run: rm -rf "$V86_ROOT"

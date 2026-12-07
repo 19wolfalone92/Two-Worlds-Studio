@@ -1,0 +1,183 @@
+name: Studio V8.9 B-only persistent cache against saved A (CPU)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v89-context.yml"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: studio-v89-context-once
+  cancel-in-progress: false
+jobs:
+  context:
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Exclusive free CPU resource gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "V89_ROOT=$RUNNER_TEMP/v89-private" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/v89-private"/{results,key,inputs,sealed}
+          python - <<'PY'
+          import json,os,shutil,subprocess
+          from pathlib import Path
+          r=os.environ["GITHUB_REPOSITORY"];current=int(os.environ["GITHUB_RUN_ID"])
+          x=json.loads(subprocess.check_output(["gh","api",f"repos/{r}/actions/workflows/studio-v89-context.yml/runs?per_page=100"],text=True))
+          assert x["total_count"]==1 and x["workflow_runs"][0]["id"]==current
+          m={k:int(v.split()[0])*1024 for k,v in (l.split(":",1) for l in Path("/proc/meminfo").read_text().splitlines()) if k in ("MemTotal","MemAvailable")}
+          assert os.cpu_count()>=4 and m["MemAvailable"]>=12*1024**3 and shutil.disk_usage(os.environ["RUNNER_TEMP"]).free>=12*1024**3
+          print("V89_RESOURCE_GATE",json.dumps(m))
+          PY
+      - name: Recover authenticated worker and exact existing latent only
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2" cryptography
+          kaggle datasets download -d wolf19loner92/studio-v83-private-staging-47495155479 -p "$V89_ROOT/key" --unzip >/dev/null 2>&1
+          python - <<'PY'
+          import base64,contextlib,hashlib,io,json,os,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          root=Path(os.environ["V89_ROOT"]);ds="wolf19loner92/studio-v83-private-staging-47495155479"
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();rows=api.dataset_list(mine=True,search="studio-v83-private-staging-47495155479")
+          m=[x for x in rows if getattr(x,"ref",None)==ds]
+          assert len(m)==1 and (getattr(m[0],"is_private",None) is True or m[0].to_dict().get("isPrivate") is True)
+          key=serialization.load_pem_private_key((root/"key/transport_private.pem").read_bytes(),None)
+          assert sha(key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo))=="86b220fc3cfcfde55a0cd522068f42e1641fb83b95843fb9e72321dcc809fe1d"
+          enc=base64.b64decode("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",validate=True)
+          assert sha(enc)=="f24c94b72d21847ed3d7828d6b3327cabcda4dcb7479c051aa1371c1f41ff366"
+          aes=key.decrypt(enc[:384],padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+          raw=AESGCM(aes).decrypt(enc[384:396],enc[396:],b"TWS-V89-CONTEXT")
+          assert sha(raw)=="3837d4079b1c99b729777a08c69c52262e33ce2ce17bbcc1687664ff5d9ae132"
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert set(z.namelist())=={"context_worker.py","return_public.pem"} and z.testzip() is None
+              assert sha(z.read("context_worker.py"))=="910dd17c5b948020a61e6415586093a9c28413629fd830fe74814259dd8b563a"
+              z.extractall(root)
+          print("V89_WORKER_MATCH")
+          PY
+          rm -rf "$V89_ROOT/key"
+          kaggle kernels output wolf19loner92/studio-v83-wan-pilot-47495568841/1 -p "$V89_ROOT/inputs" --file-pattern '^v83_recovery/(v82_verified[.]latent|v83_latent_manifest[.]json)$' --page-size 200 >/dev/null 2>&1
+          python - <<'PY'
+          import hashlib,os
+          from pathlib import Path
+          d=Path(os.environ["V89_ROOT"])/"inputs/v83_recovery"
+          assert hashlib.sha256((d/"v82_verified.latent").read_bytes()).hexdigest()=="ba02e2134d043a153ea444b5bfc6494190b617fb35c82247474616d352e72d1c"
+          assert hashlib.sha256((d/"v83_latent_manifest.json").read_bytes()).hexdigest()=="d302dd14933c810110cdcb2aa0de33dc38d2d95dcc74f54953f60a0c33f76b48"
+          print("V89_LATENT_MANIFEST_MATCH")
+          PY
+      - name: Stage pinned CPU runtime and VAE
+        run: |
+          set -euo pipefail
+          git init "$V89_ROOT/ComfyUI"
+          git -C "$V89_ROOT/ComfyUI" fetch --depth 1 https://github.com/Comfy-Org/ComfyUI.git 66c6fd4c0416e0db7b2d86df626ee7fb5b6b0d68
+          git -C "$V89_ROOT/ComfyUI" checkout --detach FETCH_HEAD
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.11.0+cpu" torchvision
+          python -m pip install -q -r "$V89_ROOT/ComfyUI/requirements.txt" huggingface_hub
+          python - <<'PY'
+          import os,hashlib
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          p=Path(hf_hub_download(repo_id="Comfy-Org/Wan_2.2_ComfyUI_Repackaged",filename="split_files/vae/wan2.2_vae.safetensors",revision="5df3a4a3ed0628002308022198249dbbbd045d09"))
+          with p.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()=="e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"
+          dest=Path(os.environ["V89_ROOT"])/"ComfyUI/models/vae/wan2.2_vae.safetensors";dest.parent.mkdir(parents=True,exist_ok=True);dest.symlink_to(p)
+          print("V89_VAE_MATCH")
+          PY
+      - name: Only B persistent cache, preserve raw output
+        timeout-minutes: 22
+        run: |
+          python - <<'PY'
+          import json,os,signal,subprocess,time,shutil
+          from pathlib import Path
+          root=Path(os.environ["V89_ROOT"]);d=root/"results"
+          def avail():
+              for l in Path("/proc/meminfo").read_text().splitlines():
+                  if l.startswith("MemAvailable:"):return int(l.split()[1])*1024
+          def rss(pid):
+              try:
+                  for l in (Path("/proc")/str(pid)/"status").read_text().splitlines():
+                      if l.startswith("VmRSS:"):return int(l.split()[1])*1024
+              except OSError:pass
+              return 0
+          assert avail()>=10*1024**3
+          t=time.monotonic();reason=None;peak=0;last=None
+          with (d/"worker.log").open("wb") as log,(d/"watchdog.jsonl").open("w") as w:
+              p=subprocess.Popen(["python",str(root/"context_worker.py")],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+              while p.poll() is None:
+                  a=avail();r=rss(p.pid);peak=max(peak,r);elapsed=time.monotonic()-t
+                  q={}
+                  try:q=json.loads((d/"receipt.json").read_text())
+                  except (OSError,ValueError):pass
+                  progress=[len(row["blocks"]) for row in q.get("runs",[])]
+                  w.write(json.dumps({"elapsed":elapsed,"rss":r,"available":a,"progress":progress})+"\n");w.flush()
+                  if progress!=last:print("V89_PROGRESS",json.dumps(progress),flush=True);last=progress
+                  if a<2.5*1024**3 or r>11*1024**3:reason="MEMORY_SAFETY_STOP"
+                  if elapsed>1200:reason="TIME_BUDGET_STOP"
+                  if shutil.disk_usage(root).free<2*1024**3:reason="DISK_SAFETY_STOP"
+                  if reason:
+                      os.killpg(p.pid,signal.SIGTERM)
+                      try:p.wait(timeout=10)
+                      except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.wait()
+                      break
+                  time.sleep(3)
+              rc=p.wait()
+          result={"exit":rc,"reason":reason,"elapsed_s":time.monotonic()-t,"peak_sampled_rss":peak}
+          (d/"watchdog_result.json").write_text(json.dumps(result));print("V89_EXIT",json.dumps(result))
+          if rc:raise SystemExit(1)
+          PY
+      - name: Seal original partial or complete tensors
+        if: always()
+        run: |
+          python - <<'PY'
+          import os,json,hashlib,zipfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=Path(os.environ["V89_ROOT"]);d=root/"results";pub=root/"return_public.pem"
+          if not pub.exists():raise SystemExit(0)
+          def sha(p):
+              with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+          files=[p for p in d.iterdir() if p.is_file() and p.suffix!=".tmp"]
+          inv={p.name:{"sha256":sha(p),"bytes":p.stat().st_size} for p in files}
+          plain=root/"result.zip"
+          with zipfile.ZipFile(plain,"w",zipfile.ZIP_DEFLATED,compresslevel=1) as z:
+              for p in files:z.write(p,p.name)
+              z.writestr("inventory.json",json.dumps(inv))
+          public=serialization.load_pem_public_key(pub.read_bytes());k=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          out=root/"sealed";(out/"wrapped_key.bin").write_bytes(public.encrypt(k,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)))
+          enc=Cipher(algorithms.AES(k),modes.GCM(nonce)).encryptor();enc.authenticate_additional_data(b"TWS-V89-CONTEXT-RESULT")
+          with plain.open("rb") as f,(out/"sealed.bin").open("wb") as w:
+              w.write(nonce)
+              for chunk in iter(lambda:f.read(4*1024**2),b""):w.write(enc.update(chunk))
+              w.write(enc.finalize());w.write(enc.tag)
+          print("V89_SEALED",json.dumps({"plain_sha256":sha(plain),"sealed_sha256":sha(out/"sealed.bin"),"files":len(files)}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v89-encrypted-context-result
+          path: ${{ runner.temp }}/v89-private/sealed/*
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: warn
+      - if: always()
+        run: rm -rf "$V89_ROOT"

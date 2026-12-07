@@ -1,0 +1,36 @@
+name: Studio V8.3 existing pilot status snapshot (CPU only)
+on:
+  push:
+    branches: ["feature/studio-v8-cinematic-20261204"]
+    paths: [".github/workflows/studio-v83-status.yml"]
+permissions:
+  contents: read
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q "kaggle==2.2.5" "six>=1.16,<2"
+      - name: Read exact existing private kernel status and typed quota; no submit
+        run: |
+          python - <<'PY'
+          import contextlib,io,json,re,subprocess
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          kernel="wolf19loner92/studio-v83-wan-pilot-47495568841"
+          p=subprocess.run(["kaggle","kernels","status",kernel],capture_output=True,text=True,timeout=60,check=True)
+          m=re.search(r"KernelWorkerStatus\.([A-Z_]+)",p.stdout);assert m
+          with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+              api=KaggleApi();api.authenticate();q=api.quota_view()
+              rows=api.kernels_list(mine=True,search="studio-v8",page_size=100)
+          assert len(rows)<100
+          refs=[str(getattr(x,"ref","")) for x in rows if re.fullmatch(r"wolf19loner92/studio-v8[23]-wan-pilot-[0-9]+",str(getattr(x,"ref","")))]
+          assert set(refs)=={kernel,"wolf19loner92/studio-v82-wan-pilot-47423744437"}
+          used=q.gpu_quota.time_used.total_seconds()/3600
+          total=q.gpu_quota.total_time_allowed.total_seconds()/3600
+          print("V83_STATUS_SNAPSHOT",json.dumps({"kernel":kernel,"state":m[1],"remaining_hours":total-used,"one_new_kernel":True,"gpu_submitted":False}))
+          PY
