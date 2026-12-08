@@ -66,7 +66,11 @@ def _pin(path, digest):
         raise ValueError("Input artifact digest or custody mismatch")
 
 
-def export(source: Path, audio: Path, output: Path, *, source_sha256: str, audio_sha256: str) -> dict:
+def export(source: Path, audio: Path, output: Path, *, source_sha256: str, audio_sha256: str,
+           require_unique_adjacent_frames: bool = False) -> dict:
+    if type(require_unique_adjacent_frames) is not bool:
+        raise ValueError("Invalid duplicate frame policy")
+    from studio.quality_hub import decoded_frame_audit
     source, audio, output = map(Path, (source, audio, output))
     output = private_path(output)
     if output.suffix.lower() != '.mp4' or source.suffix.lower() != '.mp4' or audio.suffix.lower() != '.wav':
@@ -76,6 +80,9 @@ def export(source: Path, audio: Path, output: Path, *, source_sha256: str, audio
     if len(source_info.get("streams", [])) != 1:
         raise ValueError("Source must be video-only; separate locked soundtrack required")
     native = _video_clock(source, source_info, size=SOURCE_SIZE, frames=SOURCE_FRAMES)
+    source_frames = decoded_frame_audit(source, expected_sha256=source_sha256,
+        width=SOURCE_SIZE[0], height=SOURCE_SIZE[1], frames=SOURCE_FRAMES,
+        reject_adjacent_duplicates=require_unique_adjacent_frames)
     with wave.open(str(audio), 'rb') as wav:
         if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes(), wav.getcomptype()) != (48000, 2, 2, 480000, 'NONE'):
             raise ValueError("Require 10 seconds of 48kHz stereo 16-bit PCM, no automatic padding")
@@ -99,11 +106,17 @@ def export(source: Path, audio: Path, output: Path, *, source_sha256: str, audio
         _run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-i", str(staged), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], timeout=240)
         av = inspect_av(staged, info, FPS)
         _pin(source, source_sha256); _pin(audio, audio_sha256)
+        output_digest = sha256(staged)
+        delivered_frames = decoded_frame_audit(staged, expected_sha256=output_digest,
+            width=OUTPUT_SIZE[0], height=OUTPUT_SIZE[1], frames=OUTPUT_FRAMES,
+            reject_adjacent_duplicates=require_unique_adjacent_frames)
         receipt = {"status":"LOCAL_LANDSCAPE_MASTER_TECHNICAL_PASS_REVIEW_REQUIRED", "source_sha256":source_sha256,
-                   "audio_sha256":audio_sha256, "output_sha256":sha256(staged), "native_input_geometry":native,
+                   "audio_sha256":audio_sha256, "output_sha256":output_digest, "native_input_geometry":native,
                    "output_geometry":delivered, "frame_mapping":"input indices 0..239; omit index 240; no interpolation",
                    "geometry":"uniform 1.5x Lanczos; 12 pixels black top and bottom; no crop",
                    "encoder_duplicate_frames":int(counts["dup_frames"]), "encoder_dropped_frames":int(counts["drop_frames"]),
+                   "decoded_frame_audit":{"source":source_frames,"output":delivered_frames},
+                   "strict_adjacent_duplicate_policy":require_unique_adjacent_frames,
                    "av":av, "inference_performed":False, "source_neural_provenance":"NOT_ESTABLISHED_BY_EXPORT",
                    "human_review_required":True, "published":False}
         staged.with_suffix('.receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
@@ -114,8 +127,9 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--source', required=True, type=Path); p.add_argument('--audio', required=True, type=Path)
     p.add_argument('--output', required=True, type=Path); p.add_argument('--source-sha256', required=True); p.add_argument('--audio-sha256', required=True)
+    p.add_argument('--require-unique-adjacent-frames', action='store_true')
     a=p.parse_args(argv)
-    print(json.dumps(export(a.source,a.audio,a.output,source_sha256=a.source_sha256,audio_sha256=a.audio_sha256),indent=2))
+    print(json.dumps(export(a.source,a.audio,a.output,source_sha256=a.source_sha256,audio_sha256=a.audio_sha256,require_unique_adjacent_frames=a.require_unique_adjacent_frames),indent=2))
     return 0
 
 if __name__ == '__main__':

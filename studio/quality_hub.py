@@ -204,3 +204,94 @@ def plan_targeted_retake(previous, candidate, defect, history, *, max_attempts):
         'changes':{'seed_changed':a['seed']!=b['seed'],'prompt_changed':old_prompt!=new_prompt},'resource_request':candidate['resource_request'],
         'status':'RETAKE_PROPOSAL_ONLY','independent_terminal_verified':False,'quality_improvement_measured':False,'dispatch_allowed':False}
     return {**payload,'proposal_sha256':state_digest(payload)}
+
+
+def decoded_frame_audit(video: Path, *, expected_sha256: str, width: int,
+                        height: int, frames: int, fps: int = 24,
+                        reject_adjacent_duplicates: bool = False) -> dict:
+    """Full physical decode, exact clock and decoded RGB SHA-256 per frame.
+
+    This is distinct from FFmpeg's mux/encoder duplicate counter. Static holds
+    can be intentional: the caller must explicitly forbid them for a shot.
+    No generated-frame provenance, visual identity or release approval follows.
+    Local private artifact; this is not a hostile-writer isolation boundary.
+    """
+    import hashlib
+    import re
+    import stat
+    from fractions import Fraction
+    from .v818_engine import valid_sha
+    video = Path(video).absolute()
+    if (not valid_sha(expected_sha256) or type(width) is not int or
+            type(height) is not int or type(frames) is not int or type(fps) is not int or
+            not 16 <= width <= 4096 or not 16 <= height <= 4096 or
+            width * height > 4096 * 2160 or not 1 <= frames <= 241 or
+            not 1 <= fps <= 60 or type(reject_adjacent_duplicates) is not bool):
+        raise ValueError('FRAME_AUDIT_CONTRACT')
+    def fingerprint():
+        if any(p.is_symlink() for p in (video, *video.parents)):
+            raise ValueError('FRAME_AUDIT_CUSTODY')
+        with video.open('rb') as f:
+            import os
+            before = os.fstat(f.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 2 * 1024**3:
+                raise ValueError('FRAME_AUDIT_FILE_SIZE')
+            digest = hashlib.file_digest(f, 'sha256').hexdigest()
+            after = os.fstat(f.fileno())
+        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        if identity(before) != identity(after) or identity(after) != identity(video.lstat()) or digest != expected_sha256:
+            raise ValueError('FRAME_AUDIT_DIGEST')
+        return identity(after)
+    def run(args):
+        p = subprocess.run(args, capture_output=True, text=True, timeout=180)
+        if p.returncode or p.stderr:
+            raise ValueError('FRAME_AUDIT_DECODE')
+        return p.stdout
+    before = fingerprint()
+    probe = json.loads(run(['ffprobe', '-v', 'error', '-select_streams', 'v',
+        '-show_streams', '-show_frames', '-show_entries',
+        'stream=index,width,height,avg_frame_rate,time_base,nb_frames:frame=best_effort_timestamp,width,height',
+        '-of', 'json', str(video)]))
+    streams = probe.get('streams', [])
+    if len(streams) != 1:
+        raise ValueError('FRAME_AUDIT_VIDEO_STREAM')
+    s = streams[0]
+    if (s.get('width'), s.get('height')) != (width, height) or Fraction(s['avg_frame_rate']) != fps:
+        raise ValueError('FRAME_AUDIT_GEOMETRY_RATE')
+    clock = probe.get('frames', [])
+    if len(clock) != frames or (s.get('nb_frames') not in (None, 'N/A') and int(s['nb_frames']) != frames):
+        raise ValueError('FRAME_AUDIT_COUNT')
+    tb = Fraction(s['time_base'])
+    if tb <= 0 or tb > Fraction(1, fps):
+        raise ValueError('FRAME_AUDIT_TIMEBASE')
+    # Timestamp quantization at most half a stream tick, with strict monotonicity.
+    ticks = [int(r['best_effort_timestamp']) for r in clock]
+    if any((r.get('width'), r.get('height')) != (width, height) for r in clock):
+        raise ValueError('FRAME_AUDIT_VARIABLE_GEOMETRY')
+    if ticks[0] != 0 or any(b <= a for a, b in zip(ticks, ticks[1:])) or any(abs(t * tb - Fraction(i, fps)) > tb / 2 for i, t in enumerate(ticks)):
+        raise ValueError('FRAME_AUDIT_CLOCK')
+    # No -r, fps filter, rescale or frame interpolation. Decode RGB in one pass.
+    output = run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-threads', '2',
+        '-i', str(video), '-map', '0:v:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough',
+        '-c:v', 'rawvideo', '-threads:v', '1', '-pix_fmt', 'rgb24', '-f', 'framehash', '-hash', 'sha256', '-'])
+    rows = []
+    for line in output.splitlines():
+        if not line or line.startswith('#'):
+            continue
+        parts = [x.strip() for x in line.split(',')]
+        if len(parts) != 6 or parts[0] != '0' or int(parts[4]) != width * height * 3 or not re.fullmatch('[a-f0-9]{64}', parts[5]):
+            raise ValueError('FRAME_AUDIT_HASH_ROW')
+        rows.append(parts[5])
+    if len(rows) != frames or fingerprint() != before:
+        raise ValueError('FRAME_AUDIT_CHANGED_OR_COUNT')
+    adjacent = [i for i in range(1, frames) if rows[i] == rows[i-1]]
+    if reject_adjacent_duplicates and adjacent:
+        raise ValueError('FRAME_AUDIT_ADJACENT_DUPLICATE')
+    return {'scope': 'DECODED_RGB_CLOCK_AND_HASH_ONLY', 'input_sha256': expected_sha256,
+            'geometry': [width, height], 'frames': frames, 'fps': fps,
+            'first_pts_ticks': ticks[0], 'last_pts_ticks': ticks[-1], 'time_base': str(tb),
+            'unique_decoded_frames': len(set(rows)), 'adjacent_duplicate_indices': adjacent,
+            'duplicate_occurrences': frames - len(set(rows)), 'decoded_rgb_frame_sha256': rows,
+            'ordered_hash_list_sha256': hashlib.sha256('\n'.join(rows).encode()).hexdigest(),
+            'native_provenance_verified': False, 'visual_quality_approved': False,
+            'dispatch_allowed': False}

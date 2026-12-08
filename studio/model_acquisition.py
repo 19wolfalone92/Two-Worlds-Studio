@@ -233,3 +233,39 @@ def loopback_qualification(root, repo, revision, path, spec, *, cache_budget_byt
         _capacity(root,0 if prior else remaining,cache_budget_bytes,disk_reserve_bytes)
         result=transport.stage_http_verified(root,spec,fixture_loopback=True)
         return {**result,**_verified(root,pin),'external_acquisition_verified':False}
+
+
+def stage_capacity_plan(root, *, cache_budget_bytes, disk_reserve_bytes,
+                        work_reserve_bytes):
+    """Exact per-family staged footprint; no eviction, model loading or permit.
+
+    A hypothetical cold-family fit is deliberately separate from fit with all
+    current retained files. No persistent-copy credit or temporary deletion.
+    work_reserve_bytes is caller-provided space for latent/output/dependencies,
+    *not* an inferred model runtime memory requirement.
+    """
+    root = _root(root)
+    work = _int(work_reserve_bytes)
+    with _locked(root):
+        base = _capacity(root, 0, cache_budget_bytes, disk_reserve_bytes)
+        present = {pin.sha256: _verified(root, pin) for pin in PINS.values()}
+        free = base['free_bytes']; used = base['cache_logical_bytes']
+        usable = min(free - disk_reserve_bytes, cache_budget_bytes - used)
+        result = []
+        for name, pins in [('FLUX_VAE', FLUX[-1:]), ('FLUX_FULL', FLUX),
+                           ('WAN_VAE_C1_C2', WAN[:1]), ('WAN_FULL', WAN)]:
+            total = sum(p.size for p in pins)
+            missing = sum(p.size for p in pins if not present[p.sha256])
+            required = missing + work + META_RESERVE
+            result.append({'stage': name, 'pinned_model_bytes': total,
+                           'verified_model_bytes': total - missing,
+                           'missing_model_bytes': missing, 'work_reserve_bytes': work,
+                           'additional_bytes_required': required,
+                           'fits_retained_cache': required <= usable,
+                           'shortfall_retained_bytes': max(0, required - usable),
+                           'missing_sha256': [p.sha256 for p in pins if not present[p.sha256]],
+                           'models_available': missing == 0, 'runtime_fit_verified': False,
+                           'dispatch_allowed': False})
+        return {**base, 'scope': 'STAGED_DISK_PLAN_ONLY_NO_EVICTION', 'stages': result,
+                'usable_additional_bytes': usable, 'persistent_provider_quota_verified': False,
+                'eviction_authorized': False, 'dispatch_allowed': False}
