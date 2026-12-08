@@ -47,7 +47,7 @@ def classify(scene:dict)->str:
         return "establishing"
     return "mystery"
 
-def planned_shots(episode:dict, *, require_work_lock:bool=False)->dict:
+def planned_shots(episode:dict, *, require_work_lock:bool=False, identity_registry=None, reference_assets=None)->dict:
     check_episode(episode,strict=True)
     if require_work_lock:
         from studio.work_contract import verify_work_lock
@@ -56,6 +56,7 @@ def planned_shots(episode:dict, *, require_work_lock:bool=False)->dict:
     if not eid or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for c in eid):
         raise ValueError("Unsafe episode ID")
     outputs=[]
+    identity_anchors={}
     time_cursor=0.0
     for scene in episode["scenes"]:
         sid=scene["id"]
@@ -92,11 +93,40 @@ def planned_shots(episode:dict, *, require_work_lock:bool=False)->dict:
             if plan["fps"] != episode.get("fps",30) or abs((plan["frames"]-1)/plan["fps"]-duration)>1e-8:
                 raise ValueError(f"{sid}: camera sample clock differs from authored scene")
             outputs[-1]["neural_camera_plan"]=plan
+        if "neural_shot_contract" in scene:
+            from studio.conditioning import compile_shot
+            from studio.scene_state import state_digest
+            if identity_registry is None or reference_assets is None or "production_continuity" not in scene:
+                raise ValueError(f"{sid}: neural shot requires physical references and production continuity")
+            spec=scene["neural_shot_contract"]
+            bound_scene={"scene_id":sid,"continuity":scene["production_continuity"]}
+            if spec.get("shot_id")!=sid or spec.get("scene")!=bound_scene:
+                raise ValueError(f"{sid}: neural shot stale production continuity")
+            declared=set(scene.get("subjects") or ([body] if body else []))
+            if set(x["body_id"] for x in bound_scene["continuity"]["cast"])!=declared:
+                raise ValueError(f"{sid}: neural shot changes script cast")
+            if spec.get("camera")!=scene.get("neural_camera_plan"):
+                raise ValueError(f"{sid}: neural shot camera differs from director plan")
+            compiled=compile_shot(spec,registry=identity_registry,assets=reference_assets,expected_scene_sha256=state_digest(bound_scene))
+            for role in bound_scene["continuity"]["cast"]:
+                key=(role["body_id"],role["age_variant"])
+                anchor=compiled["identities"][role["body_id"]]["identity_sha256"]
+                if key in identity_anchors and identity_anchors[key]!=anchor:
+                    raise ValueError(f"{sid}: authored identity contract drift")
+                identity_anchors[key]=anchor
+            outputs[-1]["neural_shot_contract"]=compiled
         time_cursor+=float(scene["duration"])
-    return {"schema":1,"episode":eid,"source":"work_authored_locked_scenes_only",
+    if any("neural_shot_contract" in scene for scene in episode["scenes"]):
+        from studio.continuity_ledger import audit
+        audit([{"scene_id":s["id"],"continuity":s.get("production_continuity")} for s in episode["scenes"]],strict=True,require_scene_state=True)
+    result={"schema":1,"episode":eid,"source":"work_authored_locked_scenes_only",
             "script_sha256":script_fingerprint(episode),
             "seconds":round(time_cursor,3),"shots":outputs,
             "warning":"These are composition suggestions, not new narrative content or approved art."}
+    if any("neural_shot_contract" in scene for scene in episode["scenes"]):
+        from studio.autonomous_factory import plan_neural_factory
+        result["neural_production_plan"]=plan_neural_factory(result)
+    return result
 
 def main():
     p=argparse.ArgumentParser(description="Create a Work-script-to-art job list; no scripts created")

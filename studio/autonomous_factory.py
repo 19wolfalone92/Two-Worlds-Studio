@@ -255,3 +255,50 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def plan_neural_factory(director_plan: dict) -> dict:
+    """Immutable shot-level dependency plan using the existing Visual Director.
+
+    This is planning only: legacy queue workers and non-neural compositing are
+    not used as substitutes for neural generation. No state transition, provider
+    call, lease, or claim is created here. Downstream must verify actual artifacts.
+    """
+    from .scene_state import state_digest
+    from .continuity_ledger import _identifier, _hash
+    from .conditioning import verify_graph_binding
+    if type(director_plan) is not dict or director_plan.get('source')!='work_authored_locked_scenes_only':raise ValueError('FACTORY_DIRECTOR_PLAN')
+    script=_hash(director_plan.get('script_sha256'),'script');episode=_identifier(director_plan.get('episode'),'episode')
+    shots=director_plan.get('shots')
+    if type(shots) is not list or not 1<=len(shots)<=240:raise ValueError('FACTORY_SHOTS')
+    steps=[];quality=[];ids=set();contracts=[]
+    def add(key,kind,dependencies,anchor,ready=False):
+        if key in ids or not set(dependencies)<=ids:raise ValueError('FACTORY_DAG')
+        ids.add(key);steps.append({'id':key,'kind':kind,'depends_on':list(dependencies),'input_sha256':anchor,
+              'status':'LOCAL_PLAN_VERIFIED' if ready else 'BLOCKED_DEPENDENCIES_OR_AUTHORITY','dispatch_allowed':False})
+    # The script digest does not itself establish editorial approval.
+    add('script','SCRIPT_METADATA',[],script,True)
+    seen=set()
+    for row in shots:
+        if type(row) is not dict:raise ValueError('FACTORY_SHOT')
+        sid=_identifier(row.get('scene'),'shot');c=row.get('neural_shot_contract')
+        if sid in seen or type(c) is not dict or c.get('shot_id')!=sid:raise ValueError('FACTORY_INCOMPLETE_OR_DUPLICATE_SHOT')
+        seen.add(sid);g=c['geometry'];anchor=c['contract_sha256']
+        verify_graph_binding(c,reference_sha256=c['reference_sha256'],prompt=c['graph']['6']['inputs']['text'],seed=g['seed'],width=g['width'],height=g['height'],frames=g['frames'],steps=g['steps'],profile=g['profile'])
+        if abs(row['duration']-(g['frames']-1)/g['fps'])>1e-8:raise ValueError('FACTORY_SHOT_CLOCK')
+        prefix=sid+'-'+anchor[:16]
+        keys=[]
+        for k,kind,ready in [('condition','CONDITIONING_CONTRACT',True),('reserve','RESOURCE_RESERVATION',False),('admission','AUTHORITATIVE_ADMISSION',False),('generate','NATIVE_WAN_GENERATION',False),('quality','INDEPENDENT_QUALITY_AND_RETAKE_DECISION',False)]:
+            key=prefix+'-'+k;add(key,kind,[keys[-1]] if keys else ['script'],anchor,ready);keys.append(key)
+        quality.append(keys[-1]);contracts.append({'shot_id':sid,'contract_sha256':anchor,'resource_request':c['resource_request']})
+    production_anchor=state_digest({'script_sha256':script,'shots':contracts})
+    # Each unchanged shot retains its per-contract task IDs even if another
+    # shot's seed/prompt changes. No cached artifact is accepted from IDs alone.
+    add('edit','EDIT_ACCEPTED_NATIVE_SHOTS',quality,production_anchor)
+    add('audio','AUDIO_SUBTITLES_AND_SYNC',['edit'],production_anchor)
+    add('master','EXISTING_MASTER_EXPORT',['edit','audio'],production_anchor)
+    add('verify','INDEPENDENT_MASTER_VERIFICATION',['master'],production_anchor)
+    add('persist','PRIVATE_PERSISTENCE_AND_READBACK',['verify'],production_anchor)
+    payload={'episode':episode,'script_sha256':script,'shots':contracts,'steps':steps,'scope':'LOCAL_DEPENDENCY_PLAN_ONLY',
+             'editorial_approval_verified':False,'admission_verified':False,'artifact_reuse_verified':False,'dispatch_allowed':False}
+    return {**payload,'factory_plan_sha256':state_digest(payload)}

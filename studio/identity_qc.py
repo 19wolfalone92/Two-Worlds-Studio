@@ -163,3 +163,31 @@ def main():
 
 if __name__=="__main__":
     main()
+
+# Authored appearance + physical reference contract for the existing registry.
+def identity_contract(body_id: str, version: str, registry: dict, assets: Path) -> dict:
+    from studio.scene_state import state_digest
+    from studio.continuity_ledger import _identifier
+    _identifier(body_id, 'body'); _identifier(version, 'version')
+    verify_body(body_id, version, registry, assets, strict=True)
+    body = registry['bodies'][body_id]
+    appearance = body.get('appearance')
+    fields = {'face_geometry','body_proportions','hair','eyes','skin','clothing',
+              'accessories','distinguishing_features','age_appearance','height_m'}
+    if type(appearance) is not dict or set(appearance) != fields:
+        raise ValueError('IDENTITY_APPEARANCE_SCHEMA')
+    import math
+    for k in fields - {'height_m'}:
+        v = appearance[k]
+        if not isinstance(v,str) or not 1<=len(v.strip())<=160 or v!=v.strip() or any(ord(c)<32 for c in v):
+            raise ValueError('IDENTITY_APPEARANCE_TEXT')
+    h=appearance['height_m']
+    if type(h) not in (int,float) or not math.isfinite(h) or not .2<=h<=3.0:
+        raise ValueError('IDENTITY_HEIGHT')
+    refs=[verify_reference(ref,assets,strict=True) for ref in body['references']]
+    # Full body is necessary for the new contract, but old consumers retain v1 behavior.
+    if 'full_body' not in {r['view'] for r in refs}:raise ValueError('IDENTITY_FULL_BODY_REQUIRED')
+    anchor={'body_id':body_id,'version':version,'appearance':dict(appearance),
+            'references':sorted([{'view':r['view'],'sha256':r['sha256']} for r in refs],key=lambda r:(r['view'],r['sha256']))}
+    return {**anchor,'identity_sha256':state_digest(anchor),'scope':'PHYSICAL_REFERENCE_AND_AUTHORED_APPEARANCE_ONLY',
+            'visual_identity_verified':False,'embedding_verified':False,'dispatch_allowed':False}

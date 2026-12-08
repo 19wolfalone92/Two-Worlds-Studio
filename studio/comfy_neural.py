@@ -357,7 +357,7 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
              frames: int, steps: int, timeout: int, execute: bool,
              accepted_license: bool = False, template: Path | None = None,
              bindings: Path | None = None, client: ComfyLocal | None = None,
-             profile: str = "portrait") -> dict:
+             profile: str = "portrait", compiled_shot: dict | None = None) -> dict:
     if execute is not False:
         require_authoritative_execution(NeuralBlocked)
     if model not in MODEL_FILES:
@@ -390,12 +390,19 @@ def generate(model: str, *, reference: Path, output: Path, prompt: str,
             raise ValueError("Invalid frame count")
         workflow = template_workflow(template, bindings, image_name="pending.png", prompt=prompt,
                                      seed=seed, width=width, height=height, frames=frames)
+    if compiled_shot is not None:
+        if model != "wan22-5b":
+            raise ValueError("Compiled shot only supports the pinned Wan I2V graph")
+        from studio.conditioning import verify_graph_binding
+        workflow=verify_graph_binding(compiled_shot,reference_sha256=sha256(reference),prompt=prompt,seed=seed,width=width,height=height,frames=frames,steps=steps,profile=profile)
     _server(host)
     plan = {"schema": 1, "engine": "neural_comfy", "model": model,
             "reference": pic, "reference_sha256": sha256(reference),
             "output": str(output), "seed": seed, "frames_requested": frames,
             "gpu_executed": False, "published": False, "profile": profile,
             "width_requested": width, "height_requested": height}
+    if compiled_shot is not None:
+        plan["conditioning_contract_sha256"]=compiled_shot["contract_sha256"]
     if not execute:
         return {"status": "PLANNED_NO_GPU", **plan}
     if client is None:

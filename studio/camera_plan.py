@@ -103,3 +103,56 @@ def build(spec):
                         'focus_m':a['focus_m']+(b['focus_m']-a['focus_m'])*q,'f_number':a['f_number']+(b['f_number']-a['f_number'])*q})
     return {'scope':'AUTHORED_CAMERA_CONDITIONING_PLAN_ONLY','kind':kind,'fps':fps,'frames':frames,'samples':samples,
             'plan_sha256':state_digest(samples),'model_conditioning_verified':False,'rendered_motion_verified':False,'dispatch_allowed':False}
+
+
+def audit_plan(plan, *, limits, obstacles, subjects, aspect_ratio):
+    """Diagnostics of sampled authored camera paths; no image/depth inference.
+    Obstacles are declared world-space AABBs. Segment intersection is checked,
+    but true curved-path continuous collision and real occlusion are unverified.
+    """
+    if plan.get('plan_sha256')!=state_digest(plan.get('samples')):raise ValueError('CAMERA_PLAN_DIGEST')
+    fps=plan['fps'];samples=plan['samples']
+    if len(samples)!=plan['frames'] or any(s['frame']!=i or s['time_seconds']!=i/fps for i,s in enumerate(samples)):raise ValueError('CAMERA_PLAN_CLOCK')
+    if type(limits) is not dict or set(limits)!={'max_speed_m_s','max_accel_m_s2','max_jerk_m_s3','clearance_m'}:raise ValueError('CAMERA_AUDIT_LIMITS')
+    vmax=_scalar(limits['max_speed_m_s'],.001,1000);amax=_scalar(limits['max_accel_m_s2'],.001,10000);jmax=_scalar(limits['max_jerk_m_s3'],.001,100000);margin=_scalar(limits['clearance_m'],0,10)
+    ar=_scalar(aspect_ratio,.1,10)
+    if type(obstacles) is not list or len(obstacles)>128 or type(subjects) is not dict or len(subjects)>8:raise ValueError('CAMERA_AUDIT_WORLD')
+    boxes=[]
+    for box in obstacles:
+        if type(box) is not dict or set(box)!={'min_m','max_m'}:raise ValueError('CAMERA_AUDIT_BOX')
+        a,b=_vec(box['min_m']),_vec(box['max_m'])
+        if any(x>=y for x,y in zip(a,b)):raise ValueError('CAMERA_AUDIT_BOX')
+        boxes.append(([x-margin for x in a],[x+margin for x in b]))
+    def intersects(a,b,lo,hi):
+        t0,t1=0.,1.
+        for x,y,l,h in zip(a,b,lo,hi):
+            d=y-x
+            if abs(d)<1e-12:
+                if x<l or x>h:return False
+            else:
+                u,v=sorted(((l-x)/d,(h-x)/d));t0=max(t0,u);t1=min(t1,v)
+                if t0>t1:return False
+        return True
+    p=[_vec(s['position_m']) for s in samples]
+    v=[[(y-x)*fps for x,y in zip(a,b)] for a,b in zip(p,p[1:])]
+    a=[[(y-x)*fps for x,y in zip(a,b)] for a,b in zip(v,v[1:])]
+    j=[[(y-x)*fps for x,y in zip(a,b)] for a,b in zip(a,a[1:])]
+    peaks=[max((_norm(x) for x in seq),default=0.) for seq in (v,a,j)]
+    if any(x>y+1e-9 for x,y in zip(peaks,(vmax,amax,jmax))):raise ValueError('CAMERA_KINEMATIC_LIMIT')
+    if any(intersects(a,b,lo,hi) for a,b in zip(p,p[1:]) for lo,hi in boxes):raise ValueError('CAMERA_DECLARED_OBSTACLE')
+    visibility={}
+    for name,trajectory in subjects.items():
+        from .continuity_ledger import _identifier
+        _identifier(name,'camera subject')
+        if type(trajectory) is not list or len(trajectory)!=len(samples):raise ValueError('CAMERA_SUBJECT_CLOCK')
+        visible=0;occluded=0
+        for row,point in zip(samples,trajectory):
+            point=_vec(point);delta=_delta(point,row['position_m']);right,up,back=row['basis_rows'];depth=-_dot(delta,back)
+            if depth<=1e-8:continue
+            tangent=math.tan(math.radians(row['horizontal_fov_deg']/2))
+            if abs(_dot(delta,right))<=depth*tangent and abs(_dot(delta,up))<=depth*tangent/ar:
+                visible+=1
+                if any(intersects(row['position_m'],point,lo,hi) for lo,hi in boxes):occluded+=1
+        visibility[name]={'point_in_frustum_samples':visible,'declared_aabb_occlusion_samples':occluded,'total':len(samples)}
+    return {'plan_sha256':plan['plan_sha256'],'sample_peak_speed_m_s':peaks[0],'sample_peak_accel_m_s2':peaks[1],'sample_peak_jerk_m_s3':peaks[2],
+            'subject_diagnostics':visibility,'scope':'SAMPLED_PLAN_AND_DECLARED_GEOMETRY_ONLY','visual_occlusion_verified':False,'dispatch_allowed':False}
