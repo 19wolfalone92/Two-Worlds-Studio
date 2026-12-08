@@ -172,6 +172,21 @@ def install(model: str, root: Path, *, accept_license: bool, execute: bool) -> d
             "gpu_inference": False, "published": False}
 
 
+def accept_model_return(cache_root, repository, revision, remote_path, source_dir,
+                        volumes, *, accept_license, cache_budget_bytes, disk_reserve_bytes):
+    """Import a physically returned original into private CAS, not ComfyUI.
+
+    This acquisition-only path does not install or activate a model and cannot
+    grant inference permission. Existing install() remains fail-closed.
+    """
+    if accept_license is not True:
+        raise PermissionError("Accept original model-specific license before custody")
+    from studio.model_acquisition import accept_volumes
+    return accept_volumes(cache_root, repository, revision, remote_path, source_dir,
+                          volumes, cache_budget_bytes=cache_budget_bytes,
+                          disk_reserve_bytes=disk_reserve_bytes)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Stage official legal checkpoints outside the public repository")
     p.add_argument("--model", choices=tuple(COMPONENTS), required=True)

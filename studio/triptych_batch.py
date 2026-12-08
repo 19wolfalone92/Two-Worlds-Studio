@@ -131,7 +131,10 @@ def read_package_manifest(path: Path, *, master: bool = False) -> dict:
             "shots": count, "voice_tracks": voice_count,
             "duration_seconds": plan["duration"],
         })
-    continuity = audit_continuity(continuity_shots, strict=master)
+    require_state=source.get("require_scene_state",False)
+    if type(require_state) is not bool:
+        raise ValueError("require_scene_state must be a boolean")
+    continuity = audit_continuity(continuity_shots, strict=master, require_scene_state=require_state)
     return {
         "job_id": source["job_id"], "story_title": story, "parts": planned,
         "continuity": continuity,

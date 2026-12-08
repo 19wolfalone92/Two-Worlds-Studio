@@ -84,6 +84,14 @@ def planned_shots(episode:dict, *, require_work_lock:bool=False)->dict:
           "review_status":"draft_visual_direction",
           "manual_director_override_allowed":True
         })
+        if "neural_camera_plan" in scene:
+            from studio.camera_plan import build
+            plan=build(scene["neural_camera_plan"])
+            duration=scene["duration"]
+            # This is a declared sample clock, not a rendered video duration.
+            if plan["fps"] != episode.get("fps",30) or abs((plan["frames"]-1)/plan["fps"]-duration)>1e-8:
+                raise ValueError(f"{sid}: camera sample clock differs from authored scene")
+            outputs[-1]["neural_camera_plan"]=plan
         time_cursor+=float(scene["duration"])
     return {"schema":1,"episode":eid,"source":"work_authored_locked_scenes_only",
             "script_sha256":script_fingerprint(episode),

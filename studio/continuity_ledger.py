@@ -26,7 +26,7 @@ def _hash(value: object, label: str) -> str:
     return value
 
 
-def audit(shots: list[dict], *, strict: bool = False) -> dict:
+def audit(shots: list[dict], *, strict: bool = False, require_scene_state: bool = False) -> dict:
     """All shots in global chronological order; immutable reference anchor IDs.
 
     Optional approved scene transitions are explicit, never inferred from
@@ -34,6 +34,8 @@ def audit(shots: list[dict], *, strict: bool = False) -> dict:
     """
     if not isinstance(shots, list) or not 1 <= len(shots) <= 240:
         raise ValueError("Expected a nonempty ordered shot list")
+    from studio.scene_state import SceneLedger
+    state_ledger = SceneLedger()
     identities, wardrobe, geometries, objects, variants = {}, {}, {}, {}, {}
     missing = 0
     entries = []
@@ -43,6 +45,7 @@ def audit(shots: list[dict], *, strict: bool = False) -> dict:
         scene = row.get("scene_id", f"S{position:03d}")
         c = row.get("continuity")
         if c is None:
+            state_ledger.missing(scene)
             missing += 1
             entries.append({"scene": scene, "status": "unverifiable_no_metadata"})
             continue
@@ -55,6 +58,7 @@ def audit(shots: list[dict], *, strict: bool = False) -> dict:
         if not isinstance(cast, list) or not isinstance(props, list) or not isinstance(transitions, list):
             raise ValueError(f"{scene}: cast, props and transitions must be arrays")
         if location is None and not cast and not props:
+            state_ledger.missing(scene)
             missing += 1
             if strict:
                 raise ValueError(f"{scene}: empty continuity metadata cannot satisfy master review")
@@ -108,12 +112,19 @@ def audit(shots: list[dict], *, strict: bool = False) -> dict:
             if pid in objects and objects[pid] != ref:
                 raise ValueError(f"{scene}: prop {pid} reference changed across frames")
             objects[pid] = ref
+        if c.get("scene_state") is None:
+            state_ledger.missing(scene)
+        else:
+            state_ledger.record(scene,location,cast,props,c["scene_state"])
         entries.append({"scene": scene, "status": "structural_reference_consistent",
                         "cast_count": len(cast), "props_count": len(props),
                         "approved_transition_metadata": bool(transitions)})
     if strict and missing:
         raise ValueError(f"Strict master has {missing} shots with no continuity metadata")
+    if require_scene_state and state_ledger.count != len(shots):
+        raise ValueError("SCENE_STATE_INCOMPLETE")
     return {
+        "scene_state": state_ledger.result(len(shots)),
         "shots": len(shots), "metadata_coverage": len(shots) - missing,
         "unverifiable_shots": missing,
         "character_anchors": len(identities), "location_anchors": len(geometries),
