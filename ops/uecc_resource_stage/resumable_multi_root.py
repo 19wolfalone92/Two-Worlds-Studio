@@ -8,8 +8,12 @@ import os
 import stat
 import shutil
 from pathlib import Path
-from gitlab_transport import HEX, canonical, digest, IntegrityError
-from segmented_cas import parse_root, _manifest, _verify_stream, sync_dir
+if __package__:
+    from .gitlab_transport import HEX, canonical, digest, IntegrityError
+    from .segmented_cas import parse_root, _manifest, _verify_stream, sync_dir
+else:
+    from gitlab_transport import HEX, canonical, digest, IntegrityError
+    from segmented_cas import parse_root, _manifest, _verify_stream, sync_dir
 
 
 def require(ok, code):

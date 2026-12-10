@@ -269,3 +269,108 @@ def stage_capacity_plan(root, *, cache_budget_bytes, disk_reserve_bytes,
         return {**base, 'scope': 'STAGED_DISK_PLAN_ONLY_NO_EVICTION', 'stages': result,
                 'usable_additional_bytes': usable, 'persistent_provider_quota_verified': False,
                 'eviction_authorized': False, 'dispatch_allowed': False}
+
+
+class IncompleteComposite(ValueError):
+    """Metadata-only rejection; diagnostic is not an acquisition receipt."""
+    def __init__(self, pin, coverage):
+        self.diagnostic = {
+            'status': 'INCOMPLETE_TRANSPORT_REJECTED',
+            'publisher_pin': dict(repo=pin.repo, revision=pin.revision,
+                                  path=pin.path, size=pin.size, sha256=pin.sha256),
+            'first_missing_range': coverage['holes'][0],
+            'missing_ranges': coverage['holes'],
+            'durable_receipt_bytes': coverage['bytes'],
+            'contiguous_prefix': coverage['contiguous_prefix'],
+            'receipt_issued': False, 'payload_read': False, 'allocation_started': False,
+            'publication_started': False, 'whole_sha_computed': False,
+            'dispatch_allowed': False,
+        }
+        super().__init__('ACQUISITION_INCOMPLETE_TRANSPORT ' +
+                         str(self.diagnostic['first_missing_range']))
+
+
+def _composite_coverage(pin, composite):
+    """Recompute coverage from a trusted retained receipt, not its summary/cursor.
+
+    This is deliberately pure metadata processing. The caller authenticates the
+    transport snapshot; even complete historical receipts do not prove local
+    possession. Root manifests and all payloads must still pass whole-pin I/O.
+    """
+    from .v95_transport_index import Interval, index_ranges
+    if type(composite) is not dict or set(composite) != {'index', 'parent', 'roots'}:
+        raise ValueError('ACQUISITION_COMPOSITE_SCHEMA')
+    index = composite['index']
+    expected = dict(repo=pin.repo, revision=pin.revision, path=pin.path,
+                    size=pin.size, sha256=pin.sha256)
+    if (type(index) is not dict or index.get('publisher_pin') != expected or
+            type(index.get('full_bytes')) is not int or index['full_bytes'] != pin.size):
+        raise ValueError('ACQUISITION_COMPOSITE_PIN')
+    rows = index.get('intervals')
+    if type(rows) is not list or len(rows) > MAX_VOLUMES:
+        raise ValueError('ACQUISITION_COMPOSITE_INTERVALS')
+    parent = composite['parent']
+    if parent is not None and (not isinstance(parent, str) or not parent):
+        raise ValueError('ACQUISITION_COMPOSITE_PARENT')
+    intervals = [Interval(**row) for row in rows]
+    if any(row.level == 'sender_metadata' and
+           (row.parent is None or row.owner_ok is not True) for row in intervals):
+        raise ValueError('ACQUISITION_COMPOSITE_OWNER_PARENT')
+    report = index_ranges(intervals, full_bytes=pin.size, parent=parent)
+    coverage = report['durable_receipt_coverage']
+    # Never trust a supplied contiguous cursor, "resource ready" or whole digest flag.
+    if coverage['holes']:
+        raise IncompleteComposite(pin, coverage)
+    return report
+
+
+def accept_composite(root, repo, revision, path, source_dir, composite, *,
+                     cache_budget_bytes, disk_reserve_bytes):
+    """Same private acquisition cache and verification contract as accept_volumes.
+
+    Coverage and root sequence must be complete *before* touching destination or
+    payloads. Composite roots use the existing UECC helper; no download or model
+    activation. Partial bytes count once towards the cache budget. The helper
+    independently revalidates the prefix and rechecks free space before writing.
+    """
+    pin = _pin(repo, revision, path)
+    coverage = _composite_coverage(pin, composite)
+    from ops.uecc_resource_stage import resumable_multi_root as stage
+    roots = composite['roots']
+    if type(roots) not in (list, tuple) or not 1 <= len(roots) <= MAX_VOLUMES:
+        raise ValueError('ACQUISITION_COMPOSITE_ROOTS')
+    parsed, identity = stage.plan(roots, pin.size, pin.sha256)
+    root, source = _root(root), _dir(source_dir)
+    if root == source or root in source.parents or source in root.parents:
+        raise ValueError('ACQUISITION_SOURCE_CACHE_OVERLAP')
+    if source.stat().st_mode & 0o077 or source.stat().st_uid != os.geteuid():
+        raise ValueError('ACQUISITION_PRIVATE_SOURCE_REQUIRED')
+    reserve = _int(disk_reserve_bytes)
+    budget = _int(cache_budget_bytes, 1)
+    with _locked(root):
+        target = root / pin.sha256
+        partial = root / ('.' + target.name + '.' + identity + '.partial')
+        # Logical capacity credit only for the exact identity-bound partial.
+        # The helper revalidates bytes and enforces physical space after rollback.
+        retained = 0
+        if os.path.lexists(partial):
+            info = partial.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
+                    info.st_mode & 0o077 or info.st_size > pin.size):
+                raise ValueError('ACQUISITION_COMPOSITE_PARTIAL')
+            retained = info.st_size
+        additional = 0 if os.path.lexists(target) else pin.size - retained
+        _capacity(root, additional + META_RESERVE, budget, reserve)
+        result = stage.restore_composite(roots, pin.size, pin.sha256, source, target,
+                                         reserve_bytes=reserve + META_RESERVE)
+        # This is the existing canonical Studio verification and receipt path.
+        receipt = _verified(root, pin)
+        if receipt is None:
+            raise ValueError('ACQUISITION_COMPOSITE_OUTPUT_MISSING')
+        sizes = [seg['size'] for r in parsed for seg in r['segments']]
+        reused = result['status'] == 'ALREADY_PUBLISHED'
+        new_bytes = 0 if reused else sum(sizes[result['reused_segments']:])
+        return {**receipt, 'reused': reused, 'new_payload_bytes': new_bytes,
+                'composite_stage': result, 'manifest_root_count': len(parsed),
+                'durable_receipt_bytes': coverage['durable_receipt_coverage']['bytes'],
+                'receipt_issued': True, 'whole_sha_computed': True}

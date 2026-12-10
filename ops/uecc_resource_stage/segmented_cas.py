@@ -4,8 +4,13 @@ from an independently retained receipt, not from the untrusted source itself.
 """
 import fcntl, hashlib, json, os, shutil, tempfile
 from pathlib import Path
-from gitlab_transport import (canonical, digest, parse_manifest, HEX, MAX_CHUNK,
-                              IntegrityError, atomic_write, read_bounded)
+# Support the Studio package and the original standalone qualification scripts.
+if __package__:
+    from .gitlab_transport import (canonical, digest, parse_manifest, HEX, MAX_CHUNK,
+                                   IntegrityError, atomic_write, read_bounded)
+else:
+    from gitlab_transport import (canonical, digest, parse_manifest, HEX, MAX_CHUNK,
+                                  IntegrityError, atomic_write, read_bounded)
 
 SEGMENT_BYTES = 64 * 1024**2
 MAX_SEGMENTS = 128  # 8 GiB; separate from v1 part cap

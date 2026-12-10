@@ -23,7 +23,7 @@ dev = ["pydantic>=2.7,<3", "cryptography>=44,<47"]
 two-worlds = "studio.cli:main"
 
 [tool.setuptools]
-packages = ["studio"]
+packages = ["studio", "ops.uecc_resource_stage"]
 
 [tool.setuptools.package-data]
 studio = ["py.typed"]

@@ -173,14 +173,23 @@ def install(model: str, root: Path, *, accept_license: bool, execute: bool) -> d
 
 
 def accept_model_return(cache_root, repository, revision, remote_path, source_dir,
-                        volumes, *, accept_license, cache_budget_bytes, disk_reserve_bytes):
+                        volumes=None, *, accept_license, cache_budget_bytes, disk_reserve_bytes,
+                        composite=None):
     """Import a physically returned original into private CAS, not ComfyUI.
 
     This acquisition-only path does not install or activate a model and cannot
     grant inference permission. Existing install() remains fail-closed.
+    Either ordered legacy volumes or a pinned composite receipt index and CAS roots.
     """
     if accept_license is not True:
         raise PermissionError("Accept original model-specific license before custody")
+    if composite is not None:
+        if volumes is not None:
+            raise ValueError("ACQUISITION_AMBIGUOUS_SOURCE")
+        from studio.model_acquisition import accept_composite
+        return accept_composite(cache_root, repository, revision, remote_path, source_dir,
+                                composite, cache_budget_bytes=cache_budget_bytes,
+                                disk_reserve_bytes=disk_reserve_bytes)
     from studio.model_acquisition import accept_volumes
     return accept_volumes(cache_root, repository, revision, remote_path, source_dir,
                           volumes, cache_budget_bytes=cache_budget_bytes,
