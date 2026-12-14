@@ -2,7 +2,8 @@
 
 A supplied digest pins each existing input; this is a media contract, not an
 inference receipt. Square-pixel BT.709 video and a locked 10-second WAV are
-required. No interpolation, time stretch, automatic crop or invented audio.
+required when soundtrack is requested. An explicitly silent scene can omit
+the audio stream. No interpolation, time stretch, automatic crop or invented audio.
 """
 from __future__ import annotations
 
@@ -66,16 +67,25 @@ def _pin(path, digest):
         raise ValueError("Input artifact digest or custody mismatch")
 
 
-def export(source: Path, audio: Path, output: Path, *, source_sha256: str, audio_sha256: str,
-           require_unique_adjacent_frames: bool = False) -> dict:
+def export(source: Path, audio: Path | None, output: Path, *, source_sha256: str, audio_sha256: str | None = None,
+           require_unique_adjacent_frames: bool = False, no_audio: bool = False) -> dict:
     if type(require_unique_adjacent_frames) is not bool:
         raise ValueError("Invalid duplicate frame policy")
     from studio.quality_hub import decoded_frame_audit
-    source, audio, output = map(Path, (source, audio, output))
+    if type(no_audio) is not bool:
+        raise ValueError("Invalid audio policy")
+    if no_audio:
+        if audio is not None or audio_sha256 is not None:
+            raise ValueError("Explicit no-audio mode cannot accept a soundtrack or digest")
+    elif audio is None or audio_sha256 is None:
+        raise ValueError("Locked soundtrack required unless explicit no-audio mode is selected")
+    source, output = map(Path, (source, output))
+    audio = Path(audio) if audio is not None else None
     output = private_path(output)
-    if output.suffix.lower() != '.mp4' or source.suffix.lower() != '.mp4' or audio.suffix.lower() != '.wav':
+    if output.suffix.lower() != '.mp4' or source.suffix.lower() != '.mp4' or (audio is not None and audio.suffix.lower() != '.wav'):
         raise ValueError("Require MP4 source/output and PCM WAV soundtrack")
-    _pin(source, source_sha256); _pin(audio, audio_sha256)
+    _pin(source, source_sha256)
+    if audio is not None: _pin(audio, audio_sha256)
     source_info = _probe(source)
     if len(source_info.get("streams", [])) != 1:
         raise ValueError("Source must be video-only; separate locked soundtrack required")
@@ -83,29 +93,35 @@ def export(source: Path, audio: Path, output: Path, *, source_sha256: str, audio
     source_frames = decoded_frame_audit(source, expected_sha256=source_sha256,
         width=SOURCE_SIZE[0], height=SOURCE_SIZE[1], frames=SOURCE_FRAMES,
         reject_adjacent_duplicates=require_unique_adjacent_frames)
-    with wave.open(str(audio), 'rb') as wav:
-        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes(), wav.getcomptype()) != (48000, 2, 2, 480000, 'NONE'):
-            raise ValueError("Require 10 seconds of 48kHz stereo 16-bit PCM, no automatic padding")
-        if len(wav.readframes(480000)) != 480000 * 4:
-            raise ValueError("Truncated WAV")
+    if audio is not None:
+        with wave.open(str(audio), 'rb') as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes(), wav.getcomptype()) != (48000, 2, 2, 480000, 'NONE'):
+                raise ValueError("Require 10 seconds of 48kHz stereo 16-bit PCM, no automatic padding")
+            if len(wav.readframes(480000)) != 480000 * 4:
+                raise ValueError("Truncated WAV")
+    audio_inputs = ["-i", str(audio)] if audio is not None else []
+    audio_map = ["-map", "1:a:0"] if audio is not None else []
+    audio_options = ["-af", "asetpts=PTS-STARTPTS", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"] if audio is not None else ["-an"]
     with staged_media(output, receipt=True) as staged:
         progress = _run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-n", "-nostats", "-progress", "pipe:1",
-              "-threads", "2", "-i", str(source), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
+              "-threads", "2", "-i", str(source), *audio_inputs, "-map", "0:v:0", *audio_map,
               "-filter_threads", "1", "-vf", "trim=end_frame=240,setpts=PTS-STARTPTS,scale=1920:1056:flags=lanczos,pad=1920:1080:0:12:color=black,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
-              "-af", "asetpts=PTS-STARTPTS", "-r", "24", "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "3",
+              "-r", "24", "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "3",
               "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off", "-movflags", "+faststart+write_colr", str(staged)], timeout=240)
+              *audio_options, "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off", "-movflags", "+faststart+write_colr", str(staged)], timeout=240)
         counts = dict(line.split("=", 1) for line in progress.splitlines() if "=" in line)
         if counts.get("progress") != "end" or counts.get("dup_frames") != "0" or counts.get("drop_frames") != "0" or counts.get("frame", "").strip() != "240":
             raise ValueError("Encoder changed the requested frame sequence")
         info = _probe(staged)
         delivered = _video_clock(staged, info, size=OUTPUT_SIZE, frames=OUTPUT_FRAMES)
-        if len(info['streams']) != 2 or next(s for s in info['streams'] if s['codec_type']=='audio').get('codec_name') != 'aac' or next(s for s in info['streams'] if s['codec_type']=='video').get('codec_name') != 'h264':
+        streams = info['streams']
+        if len(streams) != (1 if no_audio else 2) or next(s for s in streams if s['codec_type']=='video').get('codec_name') != 'h264' or (not no_audio and next((s for s in streams if s['codec_type']=='audio'), {}).get('codec_name') != 'aac'):
             raise ValueError('Wrong delivery stream/codec contract')
         # Full decode including audio: a nominal header is not sufficient.
-        _run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-i", str(staged), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], timeout=240)
-        av = inspect_av(staged, info, FPS)
-        _pin(source, source_sha256); _pin(audio, audio_sha256)
+        _run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-i", str(staged), "-map", "0:v:0", *([] if no_audio else ["-map", "0:a:0"]), "-f", "null", "-"], timeout=240)
+        av = {"audio_present": False, "audio_policy": "EXPLICIT_NO_AUDIO", "decoded_frames": OUTPUT_FRAMES, "constant_frame_rate_verified": True} if no_audio else inspect_av(staged, info, FPS)
+        _pin(source, source_sha256)
+        if audio is not None: _pin(audio, audio_sha256)
         output_digest = sha256(staged)
         delivered_frames = decoded_frame_audit(staged, expected_sha256=output_digest,
             width=OUTPUT_SIZE[0], height=OUTPUT_SIZE[1], frames=OUTPUT_FRAMES,
@@ -125,11 +141,13 @@ def export(source: Path, audio: Path, output: Path, *, source_sha256: str, audio
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--source', required=True, type=Path); p.add_argument('--audio', required=True, type=Path)
-    p.add_argument('--output', required=True, type=Path); p.add_argument('--source-sha256', required=True); p.add_argument('--audio-sha256', required=True)
+    p.add_argument('--source', required=True, type=Path)
+    audio_group = p.add_mutually_exclusive_group(required=True)
+    audio_group.add_argument('--audio', type=Path); audio_group.add_argument('--no-audio', action='store_true')
+    p.add_argument('--output', required=True, type=Path); p.add_argument('--source-sha256', required=True); p.add_argument('--audio-sha256')
     p.add_argument('--require-unique-adjacent-frames', action='store_true')
     a=p.parse_args(argv)
-    print(json.dumps(export(a.source,a.audio,a.output,source_sha256=a.source_sha256,audio_sha256=a.audio_sha256,require_unique_adjacent_frames=a.require_unique_adjacent_frames),indent=2))
+    print(json.dumps(export(a.source,a.audio,a.output,source_sha256=a.source_sha256,audio_sha256=a.audio_sha256,require_unique_adjacent_frames=a.require_unique_adjacent_frames,no_audio=a.no_audio),indent=2))
     return 0
 
 if __name__ == '__main__':
