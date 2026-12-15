@@ -21,6 +21,7 @@ dev = ["pydantic>=2.7,<3", "cryptography>=44,<47"]
 
 [project.scripts]
 two-worlds = "studio.cli:main"
+two-worlds-studio = "studio.release_gui:main"
 
 [tool.setuptools]
 packages = ["studio", "ops.uecc_resource_stage", "audio", "story", "templates", "episodes"]

@@ -46,7 +46,12 @@ def read_json(path: Path):
         raise ValueError('PROJECT_INPUT_FILE')
     with path.open('rb') as f:
         raw = f.read(MAX_JSON + 1)
-    if len(raw) > MAX_JSON:
+    return parse_json(raw)
+
+
+def parse_json(raw: bytes):
+    """Use the same strict input parser for files and editable GUI text."""
+    if type(raw) is not bytes or len(raw) > MAX_JSON:
         raise ValueError('PROJECT_JSON_SIZE')
     def bad_constant(_):
         raise ValueError('PROJECT_NONFINITE_JSON')
