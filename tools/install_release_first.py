@@ -150,7 +150,18 @@ def install(bundle,part_dir,destination,manifest_sha):
         with tempfile.TemporaryDirectory(prefix='.install-',dir=destination) as tmp:
             tmp=Path(tmp); archive=tmp/'companion.zip'
             assembly=join_parts(part_dir,receipt['parts'],receipt,archive)
-            orig=tmp/'originals'; members=safe_zip_extract(archive,orig,expected=receipt['originals'],max_bytes=512*1024**2);archive.unlink()
+            # The original whole-archive pin also covers its two bounded
+            # metadata members. Reconcile its internal manifest independently.
+            expected=dict(receipt['originals'])
+            with zipfile.ZipFile(archive) as z:
+                for name in ('README.txt','MANIFEST.json'):
+                    info=z.getinfo(name)
+                    if not 0<info.file_size<=4096:raise ValueError('INSTALL_COMPANION_METADATA_SIZE')
+                    raw=z.read(info)
+                    if name=='MANIFEST.json' and json.loads(raw,object_pairs_hook=_pairs)!=receipt['originals']:
+                        raise ValueError('INSTALL_INTERNAL_MANIFEST_MISMATCH')
+                    expected[name]={'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+            orig=tmp/'originals'; members=safe_zip_extract(archive,orig,expected=expected,max_bytes=512*1024**2);archive.unlink()
             with tarfile.open(orig/ORIGINALS[0],'r:gz') as t:
                 # The exact pinned CPython archive has internal relative symlinks.
                 if any(not (x.name=='python' or x.name.startswith('python/')) for x in t):raise ValueError('INSTALL_PYTHON_ARCHIVE_ROOT')
@@ -161,7 +172,7 @@ def install(bundle,part_dir,destination,manifest_sha):
             wh=tmp/'wheelhouse';wheelhouse_count=safe_zip_extract(orig/ORIGINALS[1],wh,max_bytes=512*1024**2)
             # This exact lock was previously verified with the 14-wheel CPU receipt.
             lock=regular(wh/'requirements-hashed.txt')
-            run([py,'-I','-m','pip','--isolated','install','--no-index','--no-cache-dir','--require-hashes','--find-links',wh/'wheels','-r',lock],destination)
+            run([py,'-I','-m','pip','--isolated','install','--no-index','--no-cache-dir','--only-binary=:all:','--require-hashes','--find-links',wh/'wheels','-r',lock],destination)
             run([py,'-I','-m','pip','--isolated','install','--no-index','--no-deps','--no-cache-dir',wheel],destination)
             pip_check=run([py,'-I','-m','pip','check'],destination).strip()
             doctor=json.loads(run([py,'-I','-m','studio.cli','doctor'],destination))
