@@ -53,6 +53,10 @@ actual admission policy; missing FLUX files are not included.
    then preview or export a new output. The technical master uses frames
    0..239 at 24 FPS, preserves portrait pixels in a 1920x1080 canvas, and
    checks full decoding. Its receipt does not establish neural provenance.
+   The same tab also accepts a pinned hybrid montage manifest. It uses the
+   existing Hybrid Master to return a multi-scene technical preview with SRT
+   and a source-pinned receipt. A silent or out-of-range audio mix fails the
+   existing QA gate; provide real accepted sound stems.
 
 This is not yet a full visual scene builder, automatic identity generator,
 GPU editor or multi-scene neural film. Editing the existing JSON contracts

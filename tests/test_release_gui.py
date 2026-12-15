@@ -55,3 +55,20 @@ class GuiTests(unittest.TestCase):
         self.assertIsNone(self.ui._worker); self.assertEqual(self.ui.result['output_geometry']['frames'],240);self.assertEqual(self.ui.result['output_geometry']['duration_s'],10);self.assertFalse(self.ui.result['inference_performed']);self.assertEqual(self.ui.result['output_sha256'],sha256(out))
         self.ui.export_buttons['export'].invoke()
         self.assertIsNone(self.ui._worker); self.assertIsNone(self.ui.result);self.assertTrue(out.is_file());self.assertIn('Destination already contains',self.ui.status.get())
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg required')
+    def test_multiscene_montage_from_existing_media(self):
+        from PIL import Image,ImageDraw
+        for i,col in enumerate(('#254d75','#9d4535')):
+            image=Image.new('RGB',(288,512),col);ImageDraw.Draw(image).ellipse((40,90,220,280),fill='#dca87f');image.save(self.p/f'montage{i}.png')
+        subprocess.run(['ffmpeg','-nostdin','-v','error','-n','-f','lavfi','-i','sine=frequency=330:sample_rate=48000:duration=2','-af','volume=2','-ac','2',str(self.p/'test-tone.wav')],check=True,timeout=20)
+        m=self.p/'montage.json';out=self.p/'preview.mp4';m.write_text(json.dumps({'schema':1,'width':288,'height':512,'fps':12,'sound_stems':[{'path':'test-tone.wav','bus':'ambience','start':0,'gain':1.0}],'shots':[{'image':f'montage{i}.png','duration':1,'camera':'push_in','caption':f'Сцена {i+1}'} for i in range(2)]}))
+        for k,v in [('montage',m),('montage_sha',sha256(m)),('montage_output',out)]:self.ui.fields[k].set(str(v))
+        self.ui.montage_buttons['render'].invoke();deadline=time.monotonic()+120
+        while self.ui._worker is not None and time.monotonic()<deadline:self.root.update();time.sleep(.03)
+        self.assertIsNotNone(self.ui.result,self.ui.status.get());self.assertEqual(self.ui.result['shots'],2);self.assertEqual(self.ui.result['duration_seconds'],2);self.assertFalse(self.ui.result['inference_performed']);self.assertEqual(self.ui.result['video_sha256'],sha256(out));self.assertTrue(out.with_suffix('.srt').is_file());self.assertEqual(json.loads(out.with_suffix('.json').read_text()),self.ui.result)
+        self.ui.montage_buttons['render'].invoke();self.assertIn('DESTINATION_EXISTS',self.ui.status.get())
+        self.assertEqual(len(self.ui.scene_summary.get_children()),0)
+        self.ui.fields['montage_output'].set(str(self.p/'bad.mp4')); self.ui.fields['montage_sha'].set('0'*64)
+        self.ui.montage_buttons['render'].invoke();deadline=time.monotonic()+10
+        while self.ui._worker is not None and time.monotonic()<deadline:self.root.update();time.sleep(.03)
+        self.assertIn('MONTAGE_MANIFEST_PIN',self.ui.status.get());self.assertFalse((self.p/'bad.mp4').exists())

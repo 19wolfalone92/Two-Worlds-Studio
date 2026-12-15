@@ -216,6 +216,55 @@ def prepare_soundtrack(source: Path, output: Path, expected_sha256: str) -> dict
     return result
 
 
+def prepare_montage(manifest: Path, output: Path, expected_sha256: str) -> dict:
+    """Existing hybrid compositor, pinned inputs and private preview return.
+
+    This is not a neural render or artistic acceptance. Publish only after
+    rechecking the immutable authored manifest and its local source bytes.
+    """
+    import tempfile
+    from .hybrid_master import check_manifest, produce, shot_sources
+    manifest, output = Path(manifest).absolute(), Path(output).absolute()
+    private_directory(manifest.parent); private_directory(output.parent)
+    if (manifest.suffix != '.json' or output.suffix.lower() != '.mp4'
+            or manifest.is_symlink() or not manifest.is_file()
+            or type(expected_sha256) is not str or not HEX.fullmatch(expected_sha256)
+            or sha256(manifest) != expected_sha256):
+        raise ValueError('MONTAGE_MANIFEST_PIN')
+    targets = [output.with_suffix('.srt'), output.with_suffix('.json'), output]
+    if any(os.path.lexists(p) for p in targets):
+        raise FileExistsError('MONTAGE_DESTINATION_EXISTS')
+    data = read_json(manifest)
+    plan = check_manifest(data, manifest.parent, master=False)
+    inputs = {manifest, *[p for shot in plan['shots'] for p in shot_sources(shot) if p is not None]}
+    if plan['music']: inputs.add(plan['music'])
+    inputs.update(s['path'] for s in plan['sound_stems'])
+    if any(manifest.parent not in p.parents or not p.is_file() or any(q.is_symlink() for q in (p, *p.parents)) for p in inputs):
+        raise ValueError('MONTAGE_INPUT_CUSTODY')
+    pins = {p: sha256(p) for p in inputs}
+    if pins[manifest] != expected_sha256:
+        raise ValueError('MONTAGE_MANIFEST_CHANGED')
+    with tempfile.TemporaryDirectory(prefix='.montage-', dir=output.parent) as temp:
+        staged = Path(temp)/output.name
+        result = produce(manifest, staged, master=False, quality_check=True)
+        if any(sha256(p) != h for p, h in pins.items()) or result['source_sha256'] != expected_sha256:
+            raise ValueError('MONTAGE_INPUT_CHANGED')
+        if result['video_sha256'] != sha256(staged): raise ValueError('MONTAGE_OUTPUT_DIGEST')
+        result.update(status='LOCAL_MULTISCENE_PREVIEW_TECHNICAL_PASS_REVIEW_REQUIRED',
+                      inference_performed=False, neural_provenance_verified=False,
+                      source_pins={str(p.relative_to(manifest.parent)): h for p,h in sorted(pins.items())},
+                      release_approved=False)
+        staged.with_suffix('.json').write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+        committed=[]
+        try:
+            for source, target in zip((staged.with_suffix('.srt'), staged.with_suffix('.json'), staged),targets):
+                os.link(source,target);committed.append(target)
+        except BaseException:
+            for target in committed: target.unlink()
+            raise
+    return result
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='operation', required=True)

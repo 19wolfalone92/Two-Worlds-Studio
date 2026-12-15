@@ -126,6 +126,10 @@ class StudioWindow:
         self.silent=tk.BooleanVar(value=False); ttk.Checkbutton(p,text='Явно без звука (не для первого фильма)',variable=self.silent).grid(row=6,column=0,columnspan=3,sticky='w')
         self.export_buttons=self.buttons(p,7,[('preview','Просмотреть существующий MP4',self.preview),('export','Технический экспорт Full HD',self.start_export)])
         ttk.Label(p,text='Экспорт не удостоверяет происхождение кадров. Принимаются только файлы, ранее прошедшие отдельную проверку. Результат требует художественной приёмки.',wraplength=950).grid(row=8,column=0,columnspan=3,sticky='w')
+        self.field(p,9,'montage','Манифест монтажа сцен JSON',kind='open')
+        self.field(p,10,'montage_sha','SHA-256 манифеста монтажа')
+        self.field(p,11,'montage_output','Новый MP4 предпросмотра',kind='save')
+        self.montage_buttons=self.buttons(p,12,[('render','Собрать сцены (предпросмотр)',self.start_montage)])
 
     def get(self,name): return self.fields[name].get().strip()
     def path(self,name):
@@ -216,8 +220,18 @@ class StudioWindow:
         project.private_directory(out.parent)
         if out.exists() or out.with_suffix('.receipt.json').exists():
             raise FileExistsError('Destination already contains a take or its receipt')
+        self.start_worker(lambda: export(source,audio,out,source_sha256=digest,audio_sha256=audio_digest,profile=profile,no_audio=silent,require_unique_adjacent_frames=True))
+
+    def start_montage(self):
+        manifest, out, digest=self.path('montage'),self.path('montage_output'),self.get('montage_sha')
+        project.private_directory(out.parent)
+        if any(p.exists() or p.is_symlink() for p in (out,out.with_suffix('.json'),out.with_suffix('.srt'))):
+            raise FileExistsError('MONTAGE_DESTINATION_EXISTS')
+        self.start_worker(lambda: project.prepare_montage(manifest,out,digest))
+
+    def start_worker(self, operation):
         def work():
-            try: self._results.put((True,export(source,audio,out,source_sha256=digest,audio_sha256=audio_digest,profile=profile,no_audio=silent,require_unique_adjacent_frames=True)))
+            try: self._results.put((True,operation()))
             except Exception as e: self._results.put((False,str(e)))
         self._worker=threading.Thread(target=work,daemon=False); self._worker.start()
         self.status.set('Локальный экспорт и полная проверка MP4 выполняются.')
