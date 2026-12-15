@@ -22,6 +22,15 @@ from studio.production_queue import private_path
 from studio.release_gate import sha256
 
 SOURCE_SIZE = (1280, 704)
+PORTRAIT_SOURCE_SIZE = (576, 1024)
+# Explicit alternative: preserve every pixel of the approved portrait frame.
+# No crop, stretch, inpaint or claimed landscape generation.
+EXPORT_PROFILES = {
+    "landscape720": (SOURCE_SIZE, "scale=1920:1056:flags=lanczos,pad=1920:1080:0:12:color=black",
+                     "uniform 1.5x Lanczos; 12 pixels black top and bottom; no crop"),
+    "portrait-in-fhd": (PORTRAIT_SOURCE_SIZE, "pad=1920:1080:672:28:color=black",
+                        "unaltered 576x1024 centered in 1920x1080; black matte; no crop or stretch"),
+}
 OUTPUT_SIZE = (1920, 1080)
 FPS = 24
 SOURCE_FRAMES = 241
@@ -68,7 +77,10 @@ def _pin(path, digest):
 
 
 def export(source: Path, audio: Path | None, output: Path, *, source_sha256: str, audio_sha256: str | None = None,
-           require_unique_adjacent_frames: bool = False, no_audio: bool = False) -> dict:
+           require_unique_adjacent_frames: bool = False, no_audio: bool = False, profile: str = "landscape720") -> dict:
+    if type(profile) is not str or profile not in EXPORT_PROFILES:
+        raise ValueError("Invalid export profile")
+    native_size, geometry_filter, geometry_note = EXPORT_PROFILES[profile]
     if type(require_unique_adjacent_frames) is not bool:
         raise ValueError("Invalid duplicate frame policy")
     from studio.quality_hub import decoded_frame_audit
@@ -89,9 +101,9 @@ def export(source: Path, audio: Path | None, output: Path, *, source_sha256: str
     source_info = _probe(source)
     if len(source_info.get("streams", [])) != 1:
         raise ValueError("Source must be video-only; separate locked soundtrack required")
-    native = _video_clock(source, source_info, size=SOURCE_SIZE, frames=SOURCE_FRAMES)
+    native = _video_clock(source, source_info, size=native_size, frames=SOURCE_FRAMES)
     source_frames = decoded_frame_audit(source, expected_sha256=source_sha256,
-        width=SOURCE_SIZE[0], height=SOURCE_SIZE[1], frames=SOURCE_FRAMES,
+        width=native_size[0], height=native_size[1], frames=SOURCE_FRAMES,
         reject_adjacent_duplicates=require_unique_adjacent_frames)
     if audio is not None:
         with wave.open(str(audio), 'rb') as wav:
@@ -105,7 +117,7 @@ def export(source: Path, audio: Path | None, output: Path, *, source_sha256: str
     with staged_media(output, receipt=True) as staged:
         progress = _run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-n", "-nostats", "-progress", "pipe:1",
               "-threads", "2", "-i", str(source), *audio_inputs, "-map", "0:v:0", *audio_map,
-              "-filter_threads", "1", "-vf", "trim=end_frame=240,setpts=PTS-STARTPTS,scale=1920:1056:flags=lanczos,pad=1920:1080:0:12:color=black,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+              "-filter_threads", "1", "-vf", f"trim=end_frame=240,setpts=PTS-STARTPTS,{geometry_filter},setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
               "-r", "24", "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "3",
               "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
               *audio_options, "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off", "-movflags", "+faststart+write_colr", str(staged)], timeout=240)
@@ -129,7 +141,7 @@ def export(source: Path, audio: Path | None, output: Path, *, source_sha256: str
         receipt = {"status":"LOCAL_LANDSCAPE_MASTER_TECHNICAL_PASS_REVIEW_REQUIRED", "source_sha256":source_sha256,
                    "audio_sha256":audio_sha256, "output_sha256":output_digest, "native_input_geometry":native,
                    "output_geometry":delivered, "frame_mapping":"input indices 0..239; omit index 240; no interpolation",
-                   "geometry":"uniform 1.5x Lanczos; 12 pixels black top and bottom; no crop",
+                   "geometry":geometry_note, "export_profile":profile,
                    "encoder_duplicate_frames":int(counts["dup_frames"]), "encoder_dropped_frames":int(counts["drop_frames"]),
                    "decoded_frame_audit":{"source":source_frames,"output":delivered_frames},
                    "strict_adjacent_duplicate_policy":require_unique_adjacent_frames,
@@ -146,8 +158,9 @@ def main(argv=None):
     audio_group.add_argument('--audio', type=Path); audio_group.add_argument('--no-audio', action='store_true')
     p.add_argument('--output', required=True, type=Path); p.add_argument('--source-sha256', required=True); p.add_argument('--audio-sha256')
     p.add_argument('--require-unique-adjacent-frames', action='store_true')
+    p.add_argument("--profile", choices=tuple(EXPORT_PROFILES), default="landscape720")
     a=p.parse_args(argv)
-    print(json.dumps(export(a.source,a.audio,a.output,source_sha256=a.source_sha256,audio_sha256=a.audio_sha256,require_unique_adjacent_frames=a.require_unique_adjacent_frames,no_audio=a.no_audio),indent=2))
+    print(json.dumps(export(a.source,a.audio,a.output,source_sha256=a.source_sha256,audio_sha256=a.audio_sha256,require_unique_adjacent_frames=a.require_unique_adjacent_frames,no_audio=a.no_audio,profile=a.profile),indent=2))
     return 0
 
 if __name__ == '__main__':

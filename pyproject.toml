@@ -8,7 +8,7 @@ version = "0.4.0"
 description = "Local-first motion-comic assembly, review, and optional model handoff"
 requires-python = ">=3.11"
 dependencies = [
-  "Pillow>=10,<12",
+  "Pillow>=10,<14",
   "numpy>=1.26,<3",
 ]
 
@@ -23,7 +23,11 @@ dev = ["pydantic>=2.7,<3", "cryptography>=44,<47"]
 two-worlds = "studio.cli:main"
 
 [tool.setuptools]
-packages = ["studio", "ops.uecc_resource_stage"]
+packages = ["studio", "ops.uecc_resource_stage", "audio", "story", "templates", "episodes"]
 
 [tool.setuptools.package-data]
 studio = ["py.typed"]
+audio = ["*.json"]
+story = ["*.json"]
+templates = ["*.json", "*.html"]
+episodes = ["*.json"]

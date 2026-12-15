@@ -23,6 +23,7 @@ ENGINES = {
     "batch": "studio.triptych_batch",
     "master": "studio.hybrid_master",
     "landscape-master": "studio.landscape_master",
+    "release-project": "studio.release_project",
     "lipsync": "studio.lipsync",
     "blender": "studio.blender_clip",
     "character": "studio.neural_character",

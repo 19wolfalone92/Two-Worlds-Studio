@@ -133,6 +133,21 @@ def assess(video: Path, srt: Path, cover: Path, *,
     }
 
 
+def _valid_gaussian11(x):
+    """Separable valid 11x11 Gaussian, sigma 1.5, float64; no padded edges."""
+    import numpy as np
+    axis=np.arange(-5,6,dtype=np.float64)
+    weights=np.exp(-(axis*axis)/(2*1.5**2));weights/=weights.sum()
+    h,w,c=x.shape
+    horizontal=np.zeros((h,w-10,c),dtype=np.float64)
+    for i,k in enumerate(weights):
+        horizontal+=k*x[:,i:i+w-10,:]
+    result=np.zeros((h-10,w-10,c),dtype=np.float64)
+    for i,k in enumerate(weights):
+        result+=k*horizontal[i:i+h-10,:,:]
+    return result
+
+
 def paired_rgb_metrics(original: Path, reconstructed: Path) -> dict:
     """Pixel-aligned RGB pair only. No resizing or perceptual/identity claims.
     Population SSIM with normalized 11x11 Gaussian window, sigma=1.5,
@@ -140,7 +155,6 @@ def paired_rgb_metrics(original: Path, reconstructed: Path) -> dict:
     """
     import hashlib,math,io
     import numpy as np
-    import cv2
     from PIL import Image
     def load(path):
         path=Path(path)
@@ -154,11 +168,14 @@ def paired_rgb_metrics(original: Path, reconstructed: Path) -> dict:
     a,ha=load(original);b,hb=load(reconstructed)
     if a.shape!=b.shape:raise ValueError('PAIR_ALIGNMENT_REQUIRED')
     d=a-b;mse=float(np.mean(d*d));mae=float(np.mean(np.abs(d)))
-    blur=lambda x:cv2.GaussianBlur(x,(11,11),1.5)
+    # The metric only consumes the valid interior, so no border convention is
+    # required. Use the same separable normalized Gaussian with the already
+    # required NumPy runtime, rather than a hard dependency on optional cv2.
+    blur=_valid_gaussian11
     mu1,mu2=blur(a),blur(b);v1=np.maximum(0,blur(a*a)-mu1*mu1);v2=np.maximum(0,blur(b*b)-mu2*mu2);cov=blur(a*b)-mu1*mu2
     c1,c2=.01**2,.03**2
     s=((2*mu1*mu2+c1)*(2*cov+c2))/((mu1**2+mu2**2+c1)*(v1+v2+c2))
-    ssim=float(np.mean(s[5:-5,5:-5,:]))
+    ssim=float(np.mean(s))
     if not math.isfinite(ssim) or not -1.000001<=ssim<=1.000001:raise ValueError('PAIR_NUMERIC')
     return {'scope':'PIXEL_ALIGNED_RGB_PAIR_ONLY','original_sha256':ha,'reconstruction_sha256':hb,'shape':list(a.shape),'mae_0_1':mae,'mse_0_1':mse,
             'psnr_db':None if mse==0 else -10*math.log10(mse),'psnr_infinite':mse==0,'ssim':max(-1.,min(1.,ssim)),
