@@ -1,83 +1,176 @@
-name: Studio - public FLUX pinned original segment acquisition
+name: Studio - FLUX encoder2 full original recovery
 on:
   push:
     branches: ["qualification/studio-flux-original-acquisition-20261216"]
     paths: [".github/workflows/studio-flux-original-acquisition.yml"]
 permissions:
   contents: read
+  actions: read
 jobs:
   acquire:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
-      - name: Acquire three exact public 32 MiB prefixes, no inference
+      - name: Reuse saved exact prefix, never refetch its source range
+        uses: actions/download-artifact@v4
+        with:
+          name: flux-encoder2-original-prefix
+          path: ${{ runner.temp }}/flux-prefix
+          github-token: ${{ github.token }}
+          run-id: 49718573878
+      - name: Restore all missing encoder2 ranges and verify publisher SHA-256
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, struct, urllib.request, re
-          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"flux-public-segments"
-          root.mkdir(mode=0o700)
+          import hashlib,json,os,pathlib,shutil,struct,urllib.request
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"flux-bulk"
+          prefix=pathlib.Path(os.environ["RUNNER_TEMP"])/"flux-prefix"/"prefix.bin"
           repo="black-forest-labs/FLUX.2-klein-4B"
           revision="e7b7dc27f91deacad38e78976d1f2b499d76a294"
-          pinned=[
-              ("transformer","transformer/diffusion_pytorch_model.safetensors",7751109744,"9f29f9edcfdae452a653ffb51a534ca4decd389952c225724ff3b94042612a6e"),
-              ("encoder1","text_encoder/model-00001-of-00002.safetensors",4967215360,"8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea"),
-              ("encoder2","text_encoder/model-00002-of-00002.safetensors",3077766632,"82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07"),
-          ]
-          catalogs={}
-          n=32*1024*1024
-          for label,path,size,digest in pinned:
-              folder=path.rsplit("/",1)[0]
-              if folder not in catalogs:
-                  u=f"https://huggingface.co/api/models/{repo}/tree/{revision}/{folder}"
-                  with urllib.request.urlopen(u,timeout=30) as r:
-                      raw=r.read(262145)
-                      assert len(raw)<=262144
-                  catalogs[folder]=json.loads(raw)
-              entry=[x for x in catalogs[folder] if x.get("path")==path]
-              assert len(entry)==1
-              info=entry[0]; lfs=info.get("lfs",{})
-              assert info.get("size")==size and lfs.get("oid")==digest and lfs.get("size")==size, "PUBLISHER_PIN_MISMATCH"
-              request=urllib.request.Request(f"https://huggingface.co/{repo}/resolve/{revision}/{path}",headers={"Range":f"bytes=0-{n-1}","Accept-Encoding":"identity"})
-              directory=root/label
-              directory.mkdir()
-              dst=directory/"prefix.bin"
-              h=hashlib.sha256()
-              with urllib.request.urlopen(request,timeout=45) as r:
-                  assert r.status==206 and r.headers.get("Content-Range")==f"bytes 0-{n-1}/{size}", "RANGE_NOT_HONORED"
-                  with dst.open("xb") as out:
-                      left=n
+          label="encoder2"
+          path="text_encoder/model-00002-of-00002.safetensors"
+          size=3077766632
+          digest="82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07"
+          prefix_sha="180df6da7b09cb21629a8a78e2eec8523dcbe6a561436e6fdc72113bdb0f1d70"
+          offset=33554432
+          chunk=268435456
+          assert prefix.stat().st_size==offset
+          with prefix.open("rb") as f:
+              first=f.read()
+          assert hashlib.sha256(first).hexdigest()==prefix_sha
+          h=hashlib.sha256(first)
+          header_len=struct.unpack("<Q",first[:8])[0]
+          header=json.loads(first[8:8+header_len])
+          del first
+          assert shutil.disk_usage(root.parent).free >= size-offset+512*1024*1024
+          root.mkdir(mode=0o700)
+          folder=path.rsplit("/",1)[0]
+          with urllib.request.urlopen(f"https://huggingface.co/api/models/{repo}/tree/{revision}/{folder}",timeout=30) as r:
+              raw=r.read(262145)
+              assert len(raw)<=262144
+          entry=[x for x in json.loads(raw) if x.get("path")==path]
+          assert len(entry)==1
+          lfs=entry[0]["lfs"]
+          assert entry[0]["size"]==size==lfs["size"] and lfs["oid"]==digest
+          rows=[]
+          for i,start in enumerate(range(offset,size,chunk),1):
+              end=min(start+chunk,size)
+              name=f"{label}-{start:012d}-{end:012d}"
+              d=root/f"part{i:03d}"
+              d.mkdir()
+              dest=d/(name+".bin")
+              sh=hashlib.sha256()
+              req=urllib.request.Request(f"https://huggingface.co/{repo}/resolve/{revision}/{path}",headers={"Range":f"bytes={start}-{end-1}","Accept-Encoding":"identity"})
+              with urllib.request.urlopen(req,timeout=90) as r:
+                  assert r.status==206 and r.headers.get("Content-Range")==f"bytes {start}-{end-1}/{size}","RANGE_NOT_HONORED"
+                  with dest.open("xb") as out:
+                      left=end-start
                       while left:
-                          block=r.read(min(left,1024*1024))
-                          assert block, "SHORT_RESPONSE"
-                          out.write(block); h.update(block); left-=len(block)
-                      assert not r.read(1), "EXCESS_RESPONSE"
-              with dst.open("rb") as f:
-                  header_len=struct.unpack("<Q",f.read(8))[0]
-                  assert 0<header_len<=n-8
-                  header=json.loads(f.read(header_len))
-              tensors=[v for k,v in header.items() if k!="__metadata__"]
-              assert tensors and all(isinstance(t,dict) and isinstance(t.get("data_offsets"),list) and len(t["data_offsets"])==2 and 0<=t["data_offsets"][0]<=t["data_offsets"][1]<=size-8-header_len for t in tensors)
-              receipt={"scope":"PUBLIC_PINNED_RANGE_ONLY_NOT_FULL_MODEL","repo":repo,"revision":revision,"path":path,"publisher_full_bytes":size,"publisher_full_sha256":digest,"offset":0,"bytes":n,"sha256":h.hexdigest(),"header_bytes":header_len,"header_tensor_count":len(tensors),"gpu_submitted":False}
-              (directory/"receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
-              print("FLUX_ORIGINAL_PREFIX",label,json.dumps(receipt,sort_keys=True))
+                          block=r.read(min(left,4*1024*1024))
+                          assert block,"SHORT_RESPONSE"
+                          out.write(block);sh.update(block);h.update(block);left-=len(block)
+                      assert not r.read(1),"EXCESS_RESPONSE"
+              row={"label":label,"repo":repo,"revision":revision,"path":path,"start":start,"end_exclusive":end,"bytes":end-start,"sha256":sh.hexdigest(),"file":dest.name}
+              rows.append(row)
+              (d/"receipt.json").write_text(json.dumps(row,sort_keys=True)+"\n")
+              print("FLUX_RANGE",json.dumps(row,sort_keys=True),flush=True)
+          assert h.hexdigest()==digest,"FULL_PUBLISHER_SHA_MISMATCH"
+          tensors=[v for k,v in header.items() if k!="__metadata__"]
+          ranges=sorted(tuple(t["data_offsets"]) for t in tensors)
+          assert ranges and ranges[0][0]==0 and ranges[-1][1]==size-header_len-8
+          assert all(a<=b for a,b in ranges) and all(a[1]==b[0] for a,b in zip(ranges,ranges[1:]))
+          manifest={"scope":"FULL_PUBLISHER_SHA_VERIFIED_ON_CPU_RUNNER_NO_INFERENCE","label":label,"repo":repo,"revision":revision,"path":path,"bytes":size,"sha256":h.hexdigest(),"prefix":{"start":0,"end_exclusive":offset,"sha256":prefix_sha,"original_run":49718573878},"parts":rows,"header_bytes":header_len,"header_tensor_count":len(tensors),"gpu_submitted":False}
+          (root/"full-manifest.json").write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n")
+          print("FLUX_FULL_VERIFIED",json.dumps({k:v for k,v in manifest.items() if k!="parts"},sort_keys=True),flush=True)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: flux-transformer-original-prefix
-          path: ${{ runner.temp }}/flux-public-segments/transformer/*
+          name: flux-encoder2-bulk-part001
+          path: ${{ runner.temp }}/flux-bulk/part001/*
           if-no-files-found: error
+          compression-level: 1
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
-          name: flux-encoder1-original-prefix
-          path: ${{ runner.temp }}/flux-public-segments/encoder1/*
+          name: flux-encoder2-bulk-part002
+          path: ${{ runner.temp }}/flux-bulk/part002/*
           if-no-files-found: error
+          compression-level: 1
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
-          name: flux-encoder2-original-prefix
-          path: ${{ runner.temp }}/flux-public-segments/encoder2/*
+          name: flux-encoder2-bulk-part003
+          path: ${{ runner.temp }}/flux-bulk/part003/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part004
+          path: ${{ runner.temp }}/flux-bulk/part004/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part005
+          path: ${{ runner.temp }}/flux-bulk/part005/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part006
+          path: ${{ runner.temp }}/flux-bulk/part006/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part007
+          path: ${{ runner.temp }}/flux-bulk/part007/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part008
+          path: ${{ runner.temp }}/flux-bulk/part008/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part009
+          path: ${{ runner.temp }}/flux-bulk/part009/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part010
+          path: ${{ runner.temp }}/flux-bulk/part010/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part011
+          path: ${{ runner.temp }}/flux-bulk/part011/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-bulk-part012
+          path: ${{ runner.temp }}/flux-bulk/part012/*
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-full-manifest
+          path: ${{ runner.temp }}/flux-bulk/full-manifest.json
           if-no-files-found: error
           retention-days: 1
