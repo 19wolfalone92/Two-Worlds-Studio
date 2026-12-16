@@ -1,0 +1,117 @@
+name: Studio CPU public wheel transfer only
+on:
+  push:
+    branches: [qualification/studio-wan-cpu-storage-20261216]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Acquire missing exact public CPU wheels
+        run: python pack_cpu_wheels.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part01
+          path: transport/cpu-missing.part01
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part02
+          path: transport/cpu-missing.part02
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part03
+          path: transport/cpu-missing.part03
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part04
+          path: transport/cpu-missing.part04
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part05
+          path: transport/cpu-missing.part05
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part06
+          path: transport/cpu-missing.part06
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part07
+          path: transport/cpu-missing.part07
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part08
+          path: transport/cpu-missing.part08
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part09
+          path: transport/cpu-missing.part09
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part10
+          path: transport/cpu-missing.part10
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part11
+          path: transport/cpu-missing.part11
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part12
+          path: transport/cpu-missing.part12
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part13
+          path: transport/cpu-missing.part13
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cpu-wheel-part14
+          path: transport/cpu-missing.part14
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
