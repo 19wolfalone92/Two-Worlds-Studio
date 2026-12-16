@@ -1,0 +1,313 @@
+name: Studio private CUDA wheel transport CPU only
+on:
+  push:
+    branches: [qualification/studio-wan-cuda-private-transport-20261216]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - name: Fetch exact delta and encrypt transport volumes to recipient
+        run: python pack_cuda_delta.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part01
+          path: delta-transport/cuda-delta.part01.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part02
+          path: delta-transport/cuda-delta.part02.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part03
+          path: delta-transport/cuda-delta.part03.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part04
+          path: delta-transport/cuda-delta.part04.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part05
+          path: delta-transport/cuda-delta.part05.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part06
+          path: delta-transport/cuda-delta.part06.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part07
+          path: delta-transport/cuda-delta.part07.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part08
+          path: delta-transport/cuda-delta.part08.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part09
+          path: delta-transport/cuda-delta.part09.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part10
+          path: delta-transport/cuda-delta.part10.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part11
+          path: delta-transport/cuda-delta.part11.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part12
+          path: delta-transport/cuda-delta.part12.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part13
+          path: delta-transport/cuda-delta.part13.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part14
+          path: delta-transport/cuda-delta.part14.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part15
+          path: delta-transport/cuda-delta.part15.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part16
+          path: delta-transport/cuda-delta.part16.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part17
+          path: delta-transport/cuda-delta.part17.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part18
+          path: delta-transport/cuda-delta.part18.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part19
+          path: delta-transport/cuda-delta.part19.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part20
+          path: delta-transport/cuda-delta.part20.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part21
+          path: delta-transport/cuda-delta.part21.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part22
+          path: delta-transport/cuda-delta.part22.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part23
+          path: delta-transport/cuda-delta.part23.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part24
+          path: delta-transport/cuda-delta.part24.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part25
+          path: delta-transport/cuda-delta.part25.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part26
+          path: delta-transport/cuda-delta.part26.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part27
+          path: delta-transport/cuda-delta.part27.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part28
+          path: delta-transport/cuda-delta.part28.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part29
+          path: delta-transport/cuda-delta.part29.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part30
+          path: delta-transport/cuda-delta.part30.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part31
+          path: delta-transport/cuda-delta.part31.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part32
+          path: delta-transport/cuda-delta.part32.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part33
+          path: delta-transport/cuda-delta.part33.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part34
+          path: delta-transport/cuda-delta.part34.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part35
+          path: delta-transport/cuda-delta.part35.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part36
+          path: delta-transport/cuda-delta.part36.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part37
+          path: delta-transport/cuda-delta.part37.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part38
+          path: delta-transport/cuda-delta.part38.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part39
+          path: delta-transport/cuda-delta.part39.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part40
+          path: delta-transport/cuda-delta.part40.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part41
+          path: delta-transport/cuda-delta.part41.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-cuda-delta-part42
+          path: delta-transport/cuda-delta.part42.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
