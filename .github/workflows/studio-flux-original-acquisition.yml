@@ -1,0 +1,83 @@
+name: Studio - public FLUX pinned original segment acquisition
+on:
+  push:
+    branches: ["qualification/studio-flux-original-acquisition-20261216"]
+    paths: [".github/workflows/studio-flux-original-acquisition.yml"]
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Acquire three exact public 32 MiB prefixes, no inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, struct, urllib.request, re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"flux-public-segments"
+          root.mkdir(mode=0o700)
+          repo="black-forest-labs/FLUX.2-klein-4B"
+          revision="e7b7dc27f91deacad38e78976d1f2b499d76a294"
+          pinned=[
+              ("transformer","transformer/diffusion_pytorch_model.safetensors",7751109744,"9f29f9edcfdae452a653ffb51a534ca4decd389952c225724ff3b94042612a6e"),
+              ("encoder1","text_encoder/model-00001-of-00002.safetensors",4967215360,"8c0506e7f4936fa7e26183a4fd8da4e2bdbc5990ba64ae441f965d51228f36ea"),
+              ("encoder2","text_encoder/model-00002-of-00002.safetensors",3077766632,"82f2bd839378541b0557bfabaf37c7d3d637071fdcb73302dedd7cf61162ce07"),
+          ]
+          catalogs={}
+          n=32*1024*1024
+          for label,path,size,digest in pinned:
+              folder=path.rsplit("/",1)[0]
+              if folder not in catalogs:
+                  u=f"https://huggingface.co/api/models/{repo}/tree/{revision}/{folder}"
+                  with urllib.request.urlopen(u,timeout=30) as r:
+                      raw=r.read(262145)
+                      assert len(raw)<=262144
+                  catalogs[folder]=json.loads(raw)
+              entry=[x for x in catalogs[folder] if x.get("path")==path]
+              assert len(entry)==1
+              info=entry[0]; lfs=info.get("lfs",{})
+              assert info.get("size")==size and lfs.get("oid")==digest and lfs.get("size")==size, "PUBLISHER_PIN_MISMATCH"
+              request=urllib.request.Request(f"https://huggingface.co/{repo}/resolve/{revision}/{path}",headers={"Range":f"bytes=0-{n-1}","Accept-Encoding":"identity"})
+              directory=root/label
+              directory.mkdir()
+              dst=directory/"prefix.bin"
+              h=hashlib.sha256()
+              with urllib.request.urlopen(request,timeout=45) as r:
+                  assert r.status==206 and r.headers.get("Content-Range")==f"bytes 0-{n-1}/{size}", "RANGE_NOT_HONORED"
+                  with dst.open("xb") as out:
+                      left=n
+                      while left:
+                          block=r.read(min(left,1024*1024))
+                          assert block, "SHORT_RESPONSE"
+                          out.write(block); h.update(block); left-=len(block)
+                      assert not r.read(1), "EXCESS_RESPONSE"
+              with dst.open("rb") as f:
+                  header_len=struct.unpack("<Q",f.read(8))[0]
+                  assert 0<header_len<=n-8
+                  header=json.loads(f.read(header_len))
+              tensors=[v for k,v in header.items() if k!="__metadata__"]
+              assert tensors and all(isinstance(t,dict) and isinstance(t.get("data_offsets"),list) and len(t["data_offsets"])==2 and 0<=t["data_offsets"][0]<=t["data_offsets"][1]<=size-8-header_len for t in tensors)
+              receipt={"scope":"PUBLIC_PINNED_RANGE_ONLY_NOT_FULL_MODEL","repo":repo,"revision":revision,"path":path,"publisher_full_bytes":size,"publisher_full_sha256":digest,"offset":0,"bytes":n,"sha256":h.hexdigest(),"header_bytes":header_len,"header_tensor_count":len(tensors),"gpu_submitted":False}
+              (directory/"receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+              print("FLUX_ORIGINAL_PREFIX",label,json.dumps(receipt,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-transformer-original-prefix
+          path: ${{ runner.temp }}/flux-public-segments/transformer/*
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder1-original-prefix
+          path: ${{ runner.temp }}/flux-public-segments/encoder1/*
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-encoder2-original-prefix
+          path: ${{ runner.temp }}/flux-public-segments/encoder2/*
+          if-no-files-found: error
+          retention-days: 1
