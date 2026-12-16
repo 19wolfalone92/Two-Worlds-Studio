@@ -165,13 +165,8 @@ if __name__=="__main__":
     main()
 
 # Authored appearance + physical reference contract for the existing registry.
-def identity_contract(body_id: str, version: str, registry: dict, assets: Path) -> dict:
-    from studio.scene_state import state_digest
-    from studio.continuity_ledger import _identifier
-    _identifier(body_id, 'body'); _identifier(version, 'version')
-    verify_body(body_id, version, registry, assets, strict=True)
-    body = registry['bodies'][body_id]
-    appearance = body.get('appearance')
+def validate_authored_appearance(appearance):
+    """Validate the existing authored appearance schema, including drafts."""
     fields = {'face_geometry','body_proportions','hair','eyes','skin','clothing',
               'accessories','distinguishing_features','age_appearance','height_m'}
     if type(appearance) is not dict or set(appearance) != fields:
@@ -184,6 +179,16 @@ def identity_contract(body_id: str, version: str, registry: dict, assets: Path) 
     h=appearance['height_m']
     if type(h) not in (int,float) or not math.isfinite(h) or not .2<=h<=3.0:
         raise ValueError('IDENTITY_HEIGHT')
+    return dict(appearance)
+
+
+def identity_contract(body_id: str, version: str, registry: dict, assets: Path) -> dict:
+    from studio.scene_state import state_digest
+    from studio.continuity_ledger import _identifier
+    _identifier(body_id, 'body'); _identifier(version, 'version')
+    verify_body(body_id, version, registry, assets, strict=True)
+    body = registry['bodies'][body_id]
+    appearance = validate_authored_appearance(body.get('appearance'))
     refs=[verify_reference(ref,assets,strict=True) for ref in body['references']]
     # Full body is necessary for the new contract, but old consumers retain v1 behavior.
     if 'full_body' not in {r['view'] for r in refs}:raise ValueError('IDENTITY_FULL_BODY_REQUIRED')

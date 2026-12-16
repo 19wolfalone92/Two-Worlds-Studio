@@ -22,7 +22,7 @@ class GuiTests(unittest.TestCase):
         for k,v in [('episode',self.p/'episode.json'),('registry',self.p/'registry.json'),('assets',self.p),('project',self.p/'rev1.json')]: self.ui.fields[k].set(str(v))
         self.ui.project_buttons['load'].invoke()
     def test_widget_project_reopen_and_edit_new_revision(self):
-        self.assertEqual(len(self.ui.tabs.tabs()),4); self.assertTrue(self.root.winfo_viewable())
+        self.assertEqual(len(self.ui.tabs.tabs()),6); self.assertTrue(self.root.winfo_viewable())
         self.ui.project_buttons['validate'].invoke(); self.assertEqual(self.ui.result['scene_count'],2); self.assertEqual(len(self.ui.scene_summary.get_children()),2)
         self.ui.project_buttons['save'].invoke(); pin=self.ui.get('project_sha'); self.assertEqual(pin,sha256(self.p/'rev1.json'))
         self.ui.project_buttons['open'].invoke(); self.assertEqual(self.ui.result['status'],'LOCAL_PLAN_REOPENED')
