@@ -1,0 +1,32 @@
+name: Studio existing CPU storage repair three public wheels only
+on:
+  push:
+    branches: [qualification/studio-wan-cpu-storage-repair-20261217]
+    paths: ['.github/workflows/studio-cpu-wheel-repair-three.yml']
+permissions:
+  contents: read
+jobs:
+  repair_three_public_wheels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+    steps:
+      - name: Recover three pinned public dependency bytes into free job log
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, urllib.request, urllib.parse, base64, json
+          rows = [["aiohappyeyeballs-2.7.1-py3-none-any.whl",15038,"9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472","https://files.pythonhosted.org/packages/71/43/1947f06babed6b3f1d7f38b0c767f52df66bfb2bc10b468c4a7de9eceff2/aiohappyeyeballs-2.7.1-py3-none-any.whl"],["aiosignal-1.4.0-py3-none-any.whl",7490,"053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e","https://files.pythonhosted.org/packages/fb/76/641ae371508676492379f16e2fa48f4e2c11741bd63c48be4b12a6b09cba/aiosignal-1.4.0-py3-none-any.whl"],["attrs-26.1.0-py3-none-any.whl",67548,"c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309","https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl"]]
+          for name, size, sha, url in rows:
+              assert urllib.parse.urlsplit(url).hostname == 'files.pythonhosted.org'
+              with urllib.request.urlopen(url, timeout=30) as f:
+                  assert urllib.parse.urlsplit(f.geturl()).hostname == 'files.pythonhosted.org'
+                  b = f.read(size+1)
+              assert len(b)==size and hashlib.sha256(b).hexdigest()==sha, name
+              print('TWS_REPAIR_PIN '+json.dumps({'name':name,'size':size,'sha256':sha}), flush=True)
+              for i in range(0,len(b),768):
+                  print('TWS_REPAIR_CHUNK '+name+' '+str(i)+' '+base64.b64encode(b[i:i+768]).decode('ascii'),flush=True)
+          print('TWS_REPAIR_COMPLETE 3',flush=True)
+          PY
