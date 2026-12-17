@@ -42,3 +42,27 @@ class InstallerTests(unittest.TestCase):
         (self.p/'install-manifest.json').write_text('{}')
         with self.assertRaisesRegex(ValueError,'MANIFEST_DIGEST'):I.install(self.p,self.p,self.p/'install','0'*64)
         self.assertFalse((self.p/'install').exists())
+
+    def test_wan_profile_requires_existing_explicit_roots(self):
+        self.assertEqual(I.wan_roots(None,()),[])
+        with self.assertRaisesRegex(ValueError,'PROFILE_REQUIRED'): I.wan_roots(None,[self.p])
+        with self.assertRaisesRegex(ValueError,'INSTALL_WAN_PROFILE'): I.wan_roots('unknown',[self.p])
+        with self.assertRaisesRegex(ValueError,'WHEEL_ROOTS'): I.wan_roots('cpu',[])
+        with self.assertRaisesRegex(ValueError,'WHEEL_ROOTS'): I.wan_roots('cu128',[self.p/'missing'])
+        self.assertEqual(I.wan_roots('cpu',[self.p]),[self.p.absolute()])
+    def test_wan_roots_reject_symlink_and_duplicate(self):
+        real=self.p/'real';real.mkdir();link=self.p/'link';link.symlink_to(real,target_is_directory=True)
+        with self.assertRaisesRegex(ValueError,'WHEEL_ROOTS'): I.wan_roots('cpu',[link])
+        with self.assertRaisesRegex(ValueError,'WHEEL_ROOTS'): I.wan_roots('cu128',[real,real])
+    def test_wan_invalid_request_does_not_create_destination(self):
+        with self.assertRaisesRegex(ValueError,'WHEEL_ROOTS'): I.install(self.p,self.p,self.p/'install','0'*64,wan_profile='cpu')
+        self.assertFalse((self.p/'install').exists())
+    def test_wan_incomplete_lock_stops_before_full_pip(self):
+        import json
+        from unittest.mock import patch
+        dest=self.p/'dest';lock=dest/'python/lib/python3.12/site-packages/studio/wan_locks/cpu-offline.lock';lock.parent.mkdir(parents=True)
+        lock.write_text('packaging==26.4 --hash=sha256:'+'1'*64+'\n');tmp=self.p/'tmp';tmp.mkdir();wh=self.p/'wh';wh.mkdir();orig=self.p/'orig';orig.mkdir()
+        report={'required':72,'complete':False,'verified':71,'missing':['attrs'],'same_version_digest_mismatch':[]}
+        with patch.object(I,'safe_zip_extract',return_value=1),patch.object(I,'run',side_effect=['',json.dumps(report)]) as run:
+            with self.assertRaisesRegex(ValueError,'INCOMPLETE: attrs'):I.install_wan_runtime(Path('python'),dest,tmp,orig,wh,'cpu',[self.p])
+            self.assertEqual(run.call_count,2)

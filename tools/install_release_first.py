@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline Linux x86_64 installation of the pinned Studio CPU companion.
+"""Offline Linux x86_64 installation of the pinned Studio companion.
 
 This installer never downloads, executes inference, accepts a compute lease,
 assembles multi-GB weights, or updates a previous installation. The existing
@@ -31,6 +31,7 @@ ORIGINALS=(
     'STUDIO_V86_FLUX_CP312_EXACT_DELTA.zip')
 COMPANION_SHA='f690e58f3fe1c465f0505ac1104ac6fadf1714293842655e33ecc8435bf557a5'
 COMPANION_BYTES=285505159
+WAN_PROFILES={'cpu':('cpu-offline.lock',72),'cu128':('cuda-offline.lock',91)}
 
 
 def digest(path):
@@ -116,20 +117,67 @@ def safe_zip_extract(archive,dest,*,expected=None,max_bytes=2*1024**3):
     return len(infos)
 
 
-def run(cmd,root):
+def run(cmd,root,*,timeout=240):
     env=os.environ.copy()
     for k in ('PYTHONPATH','PYTHONHOME','VIRTUAL_ENV','PIP_INDEX_URL','PIP_EXTRA_INDEX_URL','PIP_FIND_LINKS'):
         env.pop(k,None)
-    env.update(PIP_CONFIG_FILE=os.devnull,PIP_NO_INDEX='1',PIP_DISABLE_PIP_VERSION_CHECK='1',PYTHONNOUSERSITE='1')
-    p=subprocess.run([str(x) for x in cmd],cwd=root,env=env,capture_output=True,text=True,timeout=240)
+    env.update(PIP_CONFIG_FILE=os.devnull,PIP_NO_INDEX='1',PIP_DISABLE_PIP_VERSION_CHECK='1',PYTHONNOUSERSITE='1',CUDA_VISIBLE_DEVICES='',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
+    p=subprocess.run([str(x) for x in cmd],cwd=root,env=env,capture_output=True,text=True,timeout=timeout)
     if p.returncode: raise RuntimeError(f'INSTALL_SUBPROCESS_FAILED {Path(cmd[0]).name} exit={p.returncode}: '+p.stderr[-1200:])
     return p.stdout
 
 
-def install(bundle,part_dir,destination,manifest_sha):
+def wan_roots(profile,wheel_dirs):
+    if profile is None:
+        if wheel_dirs: raise ValueError('INSTALL_WAN_PROFILE_REQUIRED')
+        return []
+    if profile not in WAN_PROFILES: raise ValueError('INSTALL_WAN_PROFILE')
+    roots=[Path(p).absolute() for p in wheel_dirs]
+    if not roots or len(roots)!=len(set(roots)) or any(not p.is_dir() or '..' in p.parts or any(q.is_symlink() for q in (p,*p.parents)) for p in roots):
+        raise ValueError('INSTALL_WAN_WHEEL_ROOTS')
+    return roots
+
+
+def install_wan_runtime(py,destination,tmp,orig,wh,profile,external_roots):
+    # The Studio wheel was already verified by its manifest and installed. Its
+    # embedded lock and the existing verifier bind the full dependency closure.
+    lock_name,count=WAN_PROFILES[profile]
+    lock=regular(destination/'python/lib/python3.12/site-packages/studio/wan_locks'/lock_name)
+    flux=safe_zip_extract(orig/ORIGINALS[3],tmp/'flux-wheels',max_bytes=512*1024**2)
+    roots=[wh/'wheels',tmp/'flux-wheels/wheels',*external_roots]
+    # The lock verifier imports packaging. Bootstrap only its exact locked
+    # package from the already hash-verified companion/explicit wheel roots.
+    lines=lock.read_text(encoding='ascii').splitlines()
+    packaging=[x for x in lines if re.fullmatch(r'packaging==[A-Za-z0-9.+!_-]+ --hash=sha256:[a-f0-9]{64}',x)]
+    if len(packaging)!=1: raise ValueError('INSTALL_WAN_PACKAGING_PIN')
+    bootstrap=tmp/'wan-packaging.lock';bootstrap.write_text(packaging[0]+'\n',encoding='ascii')
+    links=[v for p in roots for v in ('--find-links',p)]
+    pip=[py,'-I','-m','pip','--isolated','install','--no-index','--no-cache-dir','--only-binary=:all:','--require-hashes']
+    run([*pip,'--no-deps',*links,'-r',bootstrap],destination)
+    code='import json,sys; from studio.wan_dependency_lock import load_lock,inventory; print(json.dumps(inventory(load_lock(sys.argv[1],sys.argv[2]),sys.argv[3:])))'
+    inv=json.loads(run([py,'-I','-c',code,lock,profile,*roots],destination,timeout=600))
+    if inv['required']!=count or not inv['complete'] or inv['verified']!=count:
+        raise ValueError('INSTALL_WAN_WHEELHOUSE_INCOMPLETE: '+','.join(inv['missing'])+'; digest mismatches: '+','.join(inv['same_version_digest_mismatch']))
+    # Reserve room for installed bytes plus a temporary expansion. No wheel
+    # copies are made; pip re-verifies exact hashes during the offline install.
+    expanded=0
+    for row in inv['found'].values():
+        source=next((p/row['filename'] for p in roots if (p/row['filename']).is_file()),None)
+        if source is None: raise ValueError('INSTALL_WAN_WHEEL_DISAPPEARED')
+        with zipfile.ZipFile(verify(source,row)) as z: expanded+=sum(x.file_size for x in z.infolist())
+    if shutil.disk_usage(destination).free<2*expanded+1024**3: raise ValueError('INSTALL_WAN_INSUFFICIENT_DISK')
+    run([*pip,*links,'-r',lock],destination,timeout=1200)
+    code='import importlib.metadata as m,json,sys; from packaging.version import Version; from studio.wan_dependency_lock import load_lock; rows=load_lock(sys.argv[1],sys.argv[2]); actual={n:str(Version(m.version(n))) for n in rows}; bad=[n for n in rows if actual[n]!=rows[n]["version"]]; assert not bad,bad; print(json.dumps(actual,sort_keys=True))'
+    versions=json.loads(run([py,'-I','-c',code,lock,profile],destination))
+    if len(versions)!=count: raise ValueError('INSTALL_WAN_INSTALLED_COUNT')
+    return {'status':'LOCKED_PACKAGES_INSTALLED_NO_INFERENCE','profile':profile,'packages':count,'wheel_bytes':inv['verified_bytes'],'lock_sha256':digest(lock),'versions':versions,'expanded_wheel_bytes':expanded,'cuda_operators_verified':False,'dispatch_allowed':False,'inference_performed':False}
+
+
+def install(bundle,part_dir,destination,manifest_sha,*,wan_profile=None,wan_wheel_dirs=()):
     if platform.system()!='Linux' or platform.machine() not in ('x86_64','AMD64'):
         raise RuntimeError('INSTALL_ONLY_LINUX_X86_64_QUALIFIED')
     bundle=Path(bundle).absolute();destination=Path(destination).absolute()
+    external_roots=wan_roots(wan_profile,wan_wheel_dirs)
     if '..' in destination.parts or any(p.is_symlink() for p in (destination,*destination.parents)) or not destination.parent.is_dir() or destination.parent.stat().st_mode&0o077 or os.path.lexists(destination):
         raise ValueError('INSTALL_NEW_PRIVATE_DESTINATION_REQUIRED')
     manifest_path=regular(bundle/'install-manifest.json')
@@ -174,6 +222,7 @@ def install(bundle,part_dir,destination,manifest_sha):
             lock=regular(wh/'requirements-hashed.txt')
             run([py,'-I','-m','pip','--isolated','install','--no-index','--no-cache-dir','--only-binary=:all:','--require-hashes','--find-links',wh/'wheels','-r',lock],destination)
             run([py,'-I','-m','pip','--isolated','install','--no-index','--no-deps','--no-cache-dir',wheel],destination)
+            wan_runtime=install_wan_runtime(py,destination,tmp,orig,wh,wan_profile,external_roots) if wan_profile else None
             pip_check=run([py,'-I','-m','pip','check'],destination).strip()
             doctor=json.loads(run([py,'-I','-m','studio.cli','doctor'],destination))
             tk=run([py,'-I','-c','import tkinter; print(tkinter.TkVersion)'],destination).strip()
@@ -182,8 +231,14 @@ def install(bundle,part_dir,destination,manifest_sha):
             resources=destination/'resources';resources.mkdir(mode=0o700)
             for n in ORIGINALS[2:]:
                 shutil.move(orig/n,resources/n);verify(resources/n,receipt['originals'][n])
+            if wan_runtime:
+                safe_zip_extract(resources/ORIGINALS[2],resources/'comfyui',max_bytes=512*1024**2)
             # The launch path uses the absolute installed interpreter, no shell.
             result={'status':'LOCAL_CPU_INSTALL_PASS_GPU_RELEASE_HOLD','source_commit':m['source_commit'],'source_tree':m['source_tree'],'wheel_sha256':m['wheel']['sha256'],'companion':assembly,'original_members':members,'wheelhouse_members':wheelhouse_count,'python':version,'tk':tk,'pip_check':pip_check,'doctor':doctor,'comfy_source':'PRESERVED_NOT_GPU_QUALIFIED','flux_delta':'PRESERVED_NOT_COMPLETE_FLUX_RUNTIME','model_weights_installed':False,'compute_lease':'NOT_ISSUED','dispatch_allowed':False,'release_approved':False,'gui_launch':[str(py),'-m','studio.release_gui']}
+            if wan_runtime:
+                result['status']='LOCAL_WAN_LOCKED_INSTALL_PASS_NEURAL_RELEASE_HOLD'
+                result['wan_runtime']=wan_runtime
+                result['comfy_source']='EXTRACTED_EXACT_PIN_NOT_GPU_QUALIFIED'
         p=destination/'INSTALL_RECEIPT.json'
         with p.open('x') as out:json.dump(result,out,indent=2);out.write('\n');out.flush();os.fsync(out.fileno())
         complete=True;return result
@@ -193,6 +248,7 @@ def install(bundle,part_dir,destination,manifest_sha):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--bundle',type=Path,required=True);p.add_argument('--parts',type=Path,required=True);p.add_argument('--destination',type=Path,required=True);p.add_argument('--manifest-sha256',required=True)
-    a=p.parse_args(argv);print(json.dumps(install(a.bundle,a.parts,a.destination,a.manifest_sha256),indent=2));return 0
+    p.add_argument('--wan-profile',choices=tuple(WAN_PROFILES));p.add_argument('--wan-wheel-dir',type=Path,action='append',default=[])
+    a=p.parse_args(argv);print(json.dumps(install(a.bundle,a.parts,a.destination,a.manifest_sha256,wan_profile=a.wan_profile,wan_wheel_dirs=a.wan_wheel_dir),indent=2));return 0
 
 if __name__=='__main__':raise SystemExit(main())
