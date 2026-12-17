@@ -2,19 +2,19 @@ name: Import exact original Studio qualification Git history
 on:
   push:
     branches:
-      - 'qualification/studio-r15-history-transport-20261217'
+      - 'qualification/studio-r16-history-transport-20261217'
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   exact_import:
-    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.ref == 'refs/heads/qualification/studio-r15-history-transport-20261217'
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.ref == 'refs/heads/qualification/studio-r16-history-transport-20261217'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
-      EXPECTED_COMMIT: '7883bab17d388af76a9d69ec48724ecd374b7714'
-      EXPECTED_TREE: '95a7c7f033190716a56cacf098de57ae9494d281'
+      EXPECTED_COMMIT: 'c56327f327fed195d97da64561c2b3b2fc3c5511'
+      EXPECTED_TREE: '09b3713b00f10e6b1e9c4ec9102f7ac3894c3d11'
       TARGET_REF: 'refs/heads/qualification/studio-v1-integrated-r15-20261217'
     steps:
       - name: Fetch verified original public source bundle and publish exact ref
@@ -23,22 +23,20 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           umask 077
-          gh api "repos/$GITHUB_REPOSITORY/git/blobs/de0f4512d1ef67dff5c0949013540ba7a26ba0b1" --jq .content | base64 --decode > studio.bundle
-          echo '64f939c5fa73447aa5d379bdb6a290d48860d076c579f8cd655041bf611672df  studio.bundle' | sha256sum --check
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/e55011e1bbf8914ead4e7416afcc7d7af79b24a8" --jq .content | base64 --decode > studio.bundle
+          echo 'a909cdfdbcd12483db75427ba2e9fc3802dc506c5ccbaa56ba1d59200d5daaca  studio.bundle' | sha256sum --check
           git init -q exact-studio
           cd exact-studio
-          git bundle verify ../studio.bundle
-          git fetch --no-tags ../studio.bundle refs/heads/release-first-v1-qualification:refs/heads/release-first-v1-qualification
-          test "$(git rev-parse refs/heads/release-first-v1-qualification)" = "$EXPECTED_COMMIT"
-          test "$(git rev-parse "$EXPECTED_COMMIT^{tree}")" = "$EXPECTED_TREE"
-          git fsck --full --no-reflogs
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           gh auth setup-git
-          existing="$(git ls-remote origin "$TARGET_REF")"
-          if [ -n "$existing" ]; then
-            test "$(printf '%s\n' "$existing" | cut -f1)" = "$EXPECTED_COMMIT"
-          else
-            git push origin "$EXPECTED_COMMIT:$TARGET_REF"
-          fi
+          git fetch --no-tags origin "$TARGET_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "7883bab17d388af76a9d69ec48724ecd374b7714"
+          git bundle verify ../studio.bundle
+          git fetch --no-tags ../studio.bundle HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED_COMMIT"
+          test "$(git rev-parse FETCH_HEAD^{tree})" = "$EXPECTED_TREE"
+          test "$(git rev-parse FETCH_HEAD^)" = "7883bab17d388af76a9d69ec48724ecd374b7714"
+          git fsck --full --no-reflogs "$EXPECTED_COMMIT"
+          git push origin "$EXPECTED_COMMIT:$TARGET_REF"
           test "$(git ls-remote origin "$TARGET_REF" | cut -f1)" = "$EXPECTED_COMMIT"
-          printf 'EXACT_STUDIO_HISTORY_PUBLISHED %s %s\n' "$EXPECTED_COMMIT" "$EXPECTED_TREE"
+          echo "Verified $EXPECTED_COMMIT $EXPECTED_TREE"
