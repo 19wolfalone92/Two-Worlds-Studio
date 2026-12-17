@@ -27,7 +27,7 @@ two-worlds-studio = "studio.release_gui:main"
 packages = ["studio", "ops.uecc_resource_stage", "audio", "story", "templates", "episodes"]
 
 [tool.setuptools.package-data]
-studio = ["py.typed"]
+studio = ["py.typed", "wan_locks/*.lock"]
 audio = ["*.json"]
 story = ["*.json"]
 templates = ["*.json", "*.html"]

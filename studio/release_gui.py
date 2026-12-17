@@ -265,13 +265,16 @@ class StudioWindow:
         self.field(p,4,'master','Новый выходной MP4',kind='save')
         ttk.Label(p,text='Профиль').grid(row=5,column=0,sticky='w'); self.fields['profile']=tk.StringVar(value='portrait-in-fhd')
         ttk.Combobox(p,values=tuple(EXPORT_PROFILES),textvariable=self.fields['profile'],state='readonly').grid(row=5,column=1,sticky='ew')
-        self.silent=tk.BooleanVar(value=False); ttk.Checkbutton(p,text='Явно без звука (не для первого фильма)',variable=self.silent).grid(row=6,column=0,columnspan=3,sticky='w')
-        self.export_buttons=self.buttons(p,7,[('preview','Просмотреть существующий MP4',self.preview),('export','Технический экспорт Full HD',self.start_export)])
-        ttk.Label(p,text='Экспорт не удостоверяет происхождение кадров. Принимаются только файлы, ранее прошедшие отдельную проверку. Результат требует художественной приёмки.',wraplength=950).grid(row=8,column=0,columnspan=3,sticky='w')
-        self.field(p,9,'montage','Манифест монтажа сцен JSON',kind='open')
-        self.field(p,10,'montage_sha','SHA-256 манифеста монтажа')
-        self.field(p,11,'montage_output','Новый MP4 предпросмотра',kind='save')
-        self.montage_buttons=self.buttons(p,12,[('render','Собрать сцены (предпросмотр)',self.start_montage)])
+        self.fields['source_transfer']=tk.StringVar(value='bt709')
+        ttk.Label(p,text='Цветовая характеристика исходника').grid(row=6,column=0,sticky='w')
+        ttk.Combobox(p,values=('bt709','iec61966-2-1'),textvariable=self.fields['source_transfer'],state='readonly').grid(row=6,column=1,sticky='ew')
+        self.silent=tk.BooleanVar(value=False); ttk.Checkbutton(p,text='Явно без звука (не для первого фильма)',variable=self.silent).grid(row=7,column=0,columnspan=3,sticky='w')
+        self.export_buttons=self.buttons(p,8,[('preview','Просмотреть существующий MP4',self.preview),('export','Технический экспорт Full HD',self.start_export)])
+        ttk.Label(p,text='Экспорт не удостоверяет происхождение кадров. Принимаются только файлы, ранее прошедшие отдельную проверку. Результат требует художественной приёмки.',wraplength=950).grid(row=9,column=0,columnspan=3,sticky='w')
+        self.field(p,10,'montage','Манифест монтажа сцен JSON',kind='open')
+        self.field(p,11,'montage_sha','SHA-256 манифеста монтажа')
+        self.field(p,12,'montage_output','Новый MP4 предпросмотра',kind='save')
+        self.montage_buttons=self.buttons(p,13,[('render','Собрать сцены (предпросмотр)',self.start_montage)])
 
     def _retake_tab(self):
         p=self.tab('Результаты / повтор сцены')
@@ -397,10 +400,12 @@ class StudioWindow:
         audio=self.path('audio') if not silent else None
         if silent and (self.get('audio') or self.get('audio_sha')): raise ValueError('Clear soundtrack fields for explicit silence')
         digest=self.get('native_sha'); audio_digest=None if silent else self.get('audio_sha')
+        source_transfer=self.get('source_transfer')
+        if source_transfer not in ('bt709','iec61966-2-1'): raise ValueError('Unsupported source transfer')
         project.private_directory(out.parent)
         if out.exists() or out.with_suffix('.receipt.json').exists():
             raise FileExistsError('Destination already contains a take or its receipt')
-        self.start_worker(lambda: export(source,audio,out,source_sha256=digest,audio_sha256=audio_digest,profile=profile,no_audio=silent,require_unique_adjacent_frames=True))
+        self.start_worker(lambda: export(source,audio,out,source_sha256=digest,audio_sha256=audio_digest,profile=profile,no_audio=silent,require_unique_adjacent_frames=True,source_transfer=source_transfer))
 
     def start_montage(self):
         manifest, out, digest=self.path('montage'),self.path('montage_output'),self.get('montage_sha')
