@@ -1,0 +1,1 @@
+Authorized exact R15 Git history import. Source bundle SHA-256 64f939c5fa73447aa5d379bdb6a290d48860d076c579f8cd655041bf611672df. Qualification branch only; no paid resources, artifacts, GPU, or production run.
