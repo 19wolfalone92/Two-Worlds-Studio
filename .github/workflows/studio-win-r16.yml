@@ -1,0 +1,66 @@
+name: R16 Windows editor qualification
+on:
+  push:
+    branches: ['qualification/studio-win-amd64-r16-20261217']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c56327f327fed195d97da64561c2b3b2fc3c5511
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.9'
+      - name: Apply compatibility changes
+        shell: python
+        run: |
+          import pathlib,base64
+          for name,data in {"setup.iss": "W1NldHVwXQpBcHBJZD1Ud29Xb3JsZHNTdHVkaW9RdWFsaWZpY2F0aW9uCkFwcE5hbWU9VHdvIFdvcmxkcyBTdHVkaW8gKFF1YWxpZmljYXRpb24pCkFwcFZlcnNpb249MC40LjAuMTYKRGVmYXVsdERpck5hbWU9e2xvY2FsYXBwZGF0YX1cUHJvZ3JhbXNcVHdvV29ybGRzU3R1ZGlvUXVhbGlmaWNhdGlvbgpQcml2aWxlZ2VzUmVxdWlyZWQ9bG93ZXN0CkFyY2hpdGVjdHVyZXNBbGxvd2VkPXg2NApBcmNoaXRlY3R1cmVzSW5zdGFsbEluNjRCaXRNb2RlPXg2NApNaW5WZXJzaW9uPTYuMwpPdXRwdXRCYXNlRmlsZW5hbWU9VHdvV29ybGRzU3R1ZGlvLVIxNi1BTUQ2NC1IT0xECkNvbXByZXNzaW9uPWx6bWEyL2Zhc3QKU29saWRDb21wcmVzc2lvbj15ZXMKVW5pbnN0YWxsRGlzcGxheUljb249e2FwcH1cU3R1ZGlvLmV4ZQpbRmlsZXNdClNvdXJjZTogImRpc3RcU3R1ZGlvXCoiOyBEZXN0RGlyOiAie2FwcH0iOyBGbGFnczogcmVjdXJzZXN1YmRpcnMgaWdub3JldmVyc2lvbgpbSWNvbnNdCk5hbWU6ICJ7dXNlcnByb2dyYW1zfVxUd28gV29ybGRzIFN0dWRpbyAoUXVhbGlmaWNhdGlvbikiOyBGaWxlbmFtZTogInthcHB9XFN0dWRpby5leGUiOyBXb3JraW5nRGlyOiAie2xvY2FsYXBwZGF0YX0iCg==", "launcher.py": "aW1wb3J0IG9zLHN5cyxzdWJwcm9jZXNzCmZyb20gcGF0aGxpYiBpbXBvcnQgUGF0aApiYXNlID0gUGF0aChzeXMuX01FSVBBU1MpCm9zLmVudmlyb25bJ1BBVEgnXSA9IHN0cihiYXNlKSArIG9zLnBhdGhzZXAgKyBvcy5lbnZpcm9uWydQQVRIJ10KZnJvbSBzdHVkaW8ucmVsZWFzZV9ndWkgaW1wb3J0IFN0dWRpb1dpbmRvdyxtYWluCmlmIHN5cy5hcmd2WzE6XSA9PSBbJy0tdmVyaWZ5LWluc3RhbGwnXToKICAgIGltcG9ydCB0a2ludGVyIGFzIHRrCiAgICBmcm9tIHN0dWRpby52ODIzX2FkbWlzc2lvbiBpbXBvcnQgcmVxdWlyZV9hdXRob3JpdGF0aXZlX2V4ZWN1dGlvbgogICAgcm9vdD10ay5UaygpCiAgICB3aW5kb3c9U3R1ZGlvV2luZG93KHJvb3QpCiAgICByb290LnVwZGF0ZSgpCiAgICByb290LmRlc3Ryb3koKQogICAgZm9yIGV4ZSBpbiBbJ2ZmbXBlZy5leGUnLCdmZnByb2JlLmV4ZSddOgogICAgICAgIHN1YnByb2Nlc3MucnVuKFtzdHIoYmFzZS9leGUpLCctdmVyc2lvbiddLGNoZWNrPVRydWUsY2FwdHVyZV9vdXRwdXQ9VHJ1ZSx0aW1lb3V0PTEwKQogICAgdHJ5OiByZXF1aXJlX2F1dGhvcml0YXRpdmVfZXhlY3V0aW9uKCkKICAgIGV4Y2VwdCBSdW50aW1lRXJyb3IgYXMgZXJyOgogICAgICAgIGlmIHN0cihlcnIpIT0nQkxPQ0tFRF9BVVRIT1JJVEFUSVZFX0NPTVBVVEVfTEVBU0VfUkVRVUlSRUQnOiByYWlzZQogICAgZWxzZTogcmFpc2UgUnVudGltZUVycm9yKCdhZG1pc3Npb24gZmFpbHVyZScpCmVsc2U6IG1haW4oKQo=", "win.patch": "ZGlmZiAtLWdpdCBhL3N0dWRpby9yZWxlYXNlX3Byb2plY3QucHkgYi9zdHVkaW8vcmVsZWFzZV9wcm9qZWN0LnB5CmluZGV4IDM1YWZlZTcuLjgyNmU0NzEgMTAwNjQ0Ci0tLSBhL3N0dWRpby9yZWxlYXNlX3Byb2plY3QucHkKKysrIGIvc3R1ZGlvL3JlbGVhc2VfcHJvamVjdC5weQpAQCAtMTMsNiArMTMsNyBAQCBpbXBvcnQgb3MKIGltcG9ydCByZQogaW1wb3J0IHN0YXQKIAorZnJvbSAud2luZG93c19wcml2YXRlIGltcG9ydCBwcml2YXRlCiBmcm9tIC5zY2VuZV9zdGF0ZSBpbXBvcnQgc3RhdGVfZGlnZXN0CiBmcm9tIC52aXN1YWxfZGlyZWN0b3IgaW1wb3J0IHBsYW5uZWRfc2hvdHMKIGZyb20gLnY5NV90cmFuc3BvcnRfaW5kZXggaW1wb3J0IGNoZWNrcG9pbnQKQEAgLTYzLDcgKzY0LDcgQEAgZGVmIHByaXZhdGVfZGlyZWN0b3J5KHBhdGg6IFBhdGgpIC0+IFBhdGg6CiAgICAgc291cmNlID0gUGF0aChfX2ZpbGVfXykucmVzb2x2ZSgpLnBhcmVudHNbMV0KICAgICBpZiAoJy4uJyBpbiBwLnBhcnRzIG9yIGFueSh4LmlzX3N5bWxpbmsoKSBmb3IgeCBpbiAocCwgKnAucGFyZW50cykpCiAgICAgICAgICAgICBvciBub3QgcC5pc19kaXIoKSBvciBwID09IHNvdXJjZSBvciBzb3VyY2UgaW4gcC5wYXJlbnRzCi0gICAgICAgICAgICBvciBwLnN0YXQoKS5zdF9tb2RlICYgMG8wNzcpOgorICAgICAgICAgICAgb3Igbm90IHByaXZhdGUocCkpOgogICAgICAgICByYWlzZSBWYWx1ZUVycm9yKCdQUk9KRUNUX1BSSVZBVEVfRElSRUNUT1JZX1JFUVVJUkVEJykKICAgICByZXR1cm4gcAogCmRpZmYgLS1naXQgYS9zdHVkaW8vdjk1X3RyYW5zcG9ydF9pbmRleC5weSBiL3N0dWRpby92OTVfdHJhbnNwb3J0X2luZGV4LnB5CmluZGV4IDVkMGI0M2UuLjFkOWVkNzIgMTAwNjQ0Ci0tLSBhL3N0dWRpby92OTVfdHJhbnNwb3J0X2luZGV4LnB5CisrKyBiL3N0dWRpby92OTVfdHJhbnNwb3J0X2luZGV4LnB5CkBAIC04Myw4ICs4MywxNCBAQCBkZWYgY2hlY2twb2ludChyZXBvcnQsIHBhdGgsICosIGRyeV9ydW49VHJ1ZSk6CiAgICAgZmQsdG1wPXRlbXBmaWxlLm1rc3RlbXAocHJlZml4PScucmVjZWlwdC0nLGRpcj1kaXJlY3RvcnkpCiAgICAgdHJ5OgogICAgICAgICB3aXRoIG9zLmZkb3BlbihmZCwnd2InKSBhcyBmOiBmLndyaXRlKHJhdyk7IGYuZmx1c2goKTsgb3MuZnN5bmMoZi5maWxlbm8oKSkKKyAgICAgICAgaWYgb3MubmFtZSA9PSAibnQiOgorICAgICAgICAgICAgaW1wb3J0IHdpbjMyZmlsZQorICAgICAgICAgICAgd2luMzJmaWxlLk1vdmVGaWxlRXgodG1wLCBzdHIocCksIDgpICAjIFdSSVRFX1RIUk9VR0gsIG5vIHJlcGxhY2UKKyAgICAgICAgICAgIHRtcCA9IE5vbmUKKyAgICAgICAgICAgIHJlc3VsdFsid3JpdHRlbiJdID0gVHJ1ZQorICAgICAgICAgICAgcmV0dXJuIHJlc3VsdAogICAgICAgICBvcy5saW5rKHRtcCxwKSAjIGF0b21pYyBubyBjbG9iYmVyCiAgICAgICAgIGQ9b3Mub3BlbihkaXJlY3Rvcnksb3MuT19ESVJFQ1RPUlkpO29zLmZzeW5jKGQpO29zLmNsb3NlKGQpCiAgICAgICAgIHJlc3VsdFsnd3JpdHRlbiddPVRydWU7cmV0dXJuIHJlc3VsdAogICAgIGZpbmFsbHk6Ci0gICAgICAgIG9zLnVubGluayh0bXApCisgICAgICAgIGlmIHRtcCBpcyBub3QgTm9uZTogb3MudW5saW5rKHRtcCkKZGlmZiAtLWdpdCBhL3N0dWRpby93aW5kb3dzX3ByaXZhdGUucHkgYi9zdHVkaW8vd2luZG93c19wcml2YXRlLnB5Cm5ldyBmaWxlIG1vZGUgMTAwNjQ0CmluZGV4IDAwMDAwMDAuLmU3MDYyNGQKLS0tIC9kZXYvbnVsbAorKysgYi9zdHVkaW8vd2luZG93c19wcml2YXRlLnB5CkBAIC0wLDAgKzEsMjMgQEAKKyIiIlByaXZhdGUgTlRGUyB3b3Jrc3BhY2UgY2hlY2suIE5vIGF1dG9tYXRpYyBjaGFuZ2VzIHRvIGV4aXN0aW5nIHBlcm1pc3Npb25zLiIiIgoraW1wb3J0IG9zCitpbXBvcnQgc3RhdAorCitkZWYgcHJpdmF0ZShwKToKKyAgICBpZiBvcy5uYW1lICE9ICdudCc6CisgICAgICAgIHJldHVybiBub3QgKHAuc3RhdCgpLnN0X21vZGUgJiAwbzA3NykKKyAgICBpbXBvcnQgd2luMzJhcGksIHdpbjMyc2VjdXJpdHkgYXMgc2VjCisgICAgaWYgYW55KHgubHN0YXQoKS5zdF9maWxlX2F0dHJpYnV0ZXMgJiBzdGF0LkZJTEVfQVRUUklCVVRFX1JFUEFSU0VfUE9JTlQKKyAgICAgICAgICAgZm9yIHggaW4gKHAsICpwLnBhcmVudHMpKToKKyAgICAgICAgcmV0dXJuIEZhbHNlCisgICAgdG9rZW4gPSBzZWMuT3BlblByb2Nlc3NUb2tlbih3aW4zMmFwaS5HZXRDdXJyZW50UHJvY2VzcygpLCA4KQorICAgIHVzZXIgPSBzZWMuR2V0VG9rZW5JbmZvcm1hdGlvbih0b2tlbiwgc2VjLlRva2VuVXNlcilbMF0KKyAgICBkZXNjID0gc2VjLkdldEZpbGVTZWN1cml0eShzdHIocCksIHNlYy5PV05FUl9TRUNVUklUWV9JTkZPUk1BVElPTiB8IHNlYy5EQUNMX1NFQ1VSSVRZX0lORk9STUFUSU9OKQorICAgIGFjbCA9IGRlc2MuR2V0U2VjdXJpdHlEZXNjcmlwdG9yRGFjbCgpCisgICAgaWYgYWNsIGlzIE5vbmUgb3IgZGVzYy5HZXRTZWN1cml0eURlc2NyaXB0b3JPd25lcigpICE9IHVzZXI6CisgICAgICAgIHJldHVybiBGYWxzZQorICAgIGFsbG93ZWQgPSB7c2VjLkNvbnZlcnRTaWRUb1N0cmluZ1NpZCh1c2VyKSwgJ1MtMS01LTE4JywgJ1MtMS01LTMyLTU0NCcsICdTLTEtMy0wJ30KKyAgICBmb3IgaWR4IGluIHJhbmdlKGFjbC5HZXRBY2VDb3VudCgpKToKKyAgICAgICAgaGVhZGVyLCBtYXNrLCBzaWQgPSBhY2wuR2V0QWNlKGlkeCkKKyAgICAgICAgaWYgaGVhZGVyWzBdICE9IHNlYy5BQ0NFU1NfQUxMT1dFRF9BQ0VfVFlQRSBvciBzZWMuQ29udmVydFNpZFRvU3RyaW5nU2lkKHNpZCkgbm90IGluIGFsbG93ZWQ6CisgICAgICAgICAgICByZXR1cm4gRmFsc2UKKyAgICByZXR1cm4gVHJ1ZQo="}.items():
+              pathlib.Path(name).write_bytes(base64.b64decode(data))
+      - name: Build offline editor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git apply win.patch
+          if ($LASTEXITCODE) {throw 'patch'}
+          python -m pip install --only-binary=:all: pyinstaller==6.11.1 pywin32==308 pillow==10.4.0 numpy==1.26.4 imageio-ffmpeg==0.5.1
+          if ($LASTEXITCODE) {throw 'deps'}
+          python -c "import imageio_ffmpeg,shutil;shutil.copyfile(imageio_ffmpeg.get_ffmpeg_exe(),'ffmpeg.exe')"
+          npm pack @ffprobe-installer/win32-x64@5.1.0 --ignore-scripts
+          if ($LASTEXITCODE) {throw 'probe'}
+          tar -xf (Get-Item *.tgz).Name package/ffprobe.exe
+          Copy-Item package/ffprobe.exe .
+          python -m PyInstaller --onedir --windowed --name Studio --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." launcher.py
+          if ($LASTEXITCODE) {throw 'freeze'}
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" setup.iss
+          if ($LASTEXITCODE) {throw 'installer'}
+          Get-FileHash Output/*.exe
+      - name: Install, open GUI, verify tools, update and remove
+        shell: pwsh
+        run: |
+          $dest = "$env:RUNNER_TEMP\StudioApp"
+          foreach ($n in 1,2) {
+            $p=Start-Process (Get-Item Output/*.exe).FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=$dest" -Wait -PassThru
+            if ($p.ExitCode) {throw 'install'}
+            $p=Start-Process "$dest\Studio.exe" -ArgumentList '--verify-install' -PassThru
+            if (!$p.WaitForExit(45000) -or $p.ExitCode) {throw 'startup'}
+          }
+          $p=Start-Process "$dest\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path "$dest\Studio.exe")) {throw 'remove'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Studio-R16-Windows-HOLD
+          path: Output/*.exe
+          retention-days: 1
+          compression-level: 0
+      - name: Verify project revisions
+        run: |
+          $env:PYTHONPATH="tests;."
+          python -m unittest test_release_project
+
