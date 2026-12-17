@@ -65,3 +65,64 @@ class Sequential(unittest.TestCase):
         with patch('studio.wan_sequential_copy._identity',side_effect=[(1,),(2,)]):
             with self.assertRaisesRegex(ValueError,'existing target mismatch'):
                 self.run_copy()
+
+class StreamSequential(unittest.TestCase):
+    setUp = Sequential.setUp
+    def stream(self, row):
+        import io
+        return io.BytesIO(self.data[int(row['name'])])
+
+    def run_stream(self, opener=None, **kw):
+        from studio.wan_sequential_copy import assemble_stream
+        return assemble_stream(self.rows, self.target, self.sha, opener or self.stream, **kw)
+
+    def test_stream_exact_no_spool(self):
+        r=self.run_stream(reserve_bytes=42)
+        self.assertEqual(r['peak_extra_bound'],642)
+        self.assertEqual(self.target.read_bytes(),b''.join(self.data))
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()),['0','1','2','model'])
+
+    def test_stream_resume_only_missing(self):
+        def stop(row):
+            if row['name']=='1': raise OSError('interrupted')
+            return self.stream(row)
+        with self.assertRaises(OSError): self.run_stream(stop)
+        requested=[]
+        def remaining(row):
+            requested.append(row['name']); return self.stream(row)
+        self.assertEqual(self.run_stream(remaining)['resumed_bytes'],100)
+        self.assertEqual(requested,['1','2'])
+
+    def test_stream_oversized_read(self):
+        import io
+        class Bad(io.BytesIO):
+            def read(self,n): return b'z'*(n+1)
+        with self.assertRaisesRegex(ValueError,'oversized segment'): self.run_stream(lambda row: Bad())
+        self.assertEqual(self.target.with_suffix('.partial').stat().st_size,0)
+
+    def test_stream_close_failure_rolls_back(self):
+        from contextlib import contextmanager
+        @contextmanager
+        def fail(row):
+            with self.stream(row) as source: yield source
+            if row['name']=='1': raise OSError('transport close failed')
+        with self.assertRaises(OSError): self.run_stream(fail)
+        self.assertEqual(self.target.with_suffix('.partial').read_bytes(),self.data[0])
+
+    def test_stream_corrupt_or_extra(self):
+        import io
+        for payload in [b'x'*100,self.data[0]+b'x',b'']:
+            with self.subTest(payload=len(payload)), self.assertRaises(ValueError):
+                self.run_stream(lambda row: io.BytesIO(payload))
+            self.assertEqual(self.target.with_suffix('.partial').stat().st_size,0)
+
+    def test_stream_bounded_read(self):
+        import io
+        data=b'a'*(2*1024**2+1); calls=[]
+        class Bounded(io.BytesIO):
+            def read(self,n):
+                calls.append(n); return super().read(n)
+        from studio.wan_sequential_copy import assemble_stream
+        sha=hashlib.sha256(data).hexdigest()
+        assemble_stream([dict(start=0,end=len(data),bytes=len(data),sha256=sha)],self.target,sha,lambda row: Bounded(data))
+        self.assertEqual(calls,[1024**2,1024**2,1,1])
