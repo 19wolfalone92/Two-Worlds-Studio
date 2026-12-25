@@ -1,0 +1,170 @@
+name: Guard private Kaggle CPU KVM qualification
+on:
+  push:
+    branches: ["qualification/kaggle-private-cpu-kvm-20261225"]
+    paths: [".github/workflows/guard-kaggle-cpu-kvm-qualification.yml"]
+permissions: {}
+concurrency:
+  group: two-worlds-kaggle-account
+  cancel-in-progress: false
+jobs:
+  bounded_probe:
+    if: github.repository == '19wolfalone92/Two-Worlds-Studio' && github.actor == '19wolfalone92' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Install existing official Kaggle client version
+        run: python3 -m pip install -q "kaggle==2.2.5" "six>=1.16,<2"
+      - name: One private offline CPU notebook with authenticated output readback
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN2 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf -- "$dir"' EXIT
+          cd "$dir"
+          cat > probe.py <<'KAGGLE_PROBE'
+          import errno, fcntl, json, os, pathlib, platform, re, shutil, stat, subprocess, tempfile, time
+          r={"schema":"guard.kaggle.cpu.kvm.v1","nonce":NONCE,"architecture":platform.machine(),"cpu_logical":os.cpu_count(),
+             "cpu_affinity":len(os.sched_getaffinity(0)),"disk_free_bytes":shutil.disk_usage("/kaggle/working").free}
+          mi=pathlib.Path("/proc/meminfo").read_text()
+          for k in ("MemTotal","MemAvailable"):
+              r[k+"_kib"]=int(re.search(r"^"+k+r":\s*(\d+)",mi,re.M)[1])
+          for k in ("cpu.max","memory.max","pids.max"):
+              p=pathlib.Path("/sys/fs/cgroup")/k
+              v=p.read_text().strip() if p.is_file() else ""
+              r[k]=v if re.fullmatch(r"(?:max|\d+)(?: \d+)?",v) else None
+          flags=pathlib.Path("/proc/cpuinfo").read_text().split()
+          r["cpu_flags"]={x:(x in flags) for x in ("vmx","svm","hypervisor")}
+          kvm=pathlib.Path("/dev/kvm")
+          try:
+              st=kvm.stat()
+              r["device"]="char" if stat.S_ISCHR(st.st_mode) else "not_char"
+          except FileNotFoundError:
+              r["device"]="missing"
+          fd=None
+          vm=None
+          r["kvm_api_version"]=None
+          r["kvm_create_vm"]=False
+          if r["device"]=="char":
+              try:
+                  fd=os.open("/dev/kvm",os.O_RDWR|os.O_CLOEXEC)
+                  r["device_open"]="PASS"
+                  r["kvm_api_version"]=fcntl.ioctl(fd,0xae00)
+                  if r["kvm_api_version"]==12:
+                      vm=fcntl.ioctl(fd,0xae01,0)
+                      r["kvm_create_vm"]=vm>=0
+              except OSError as e:
+                  r["kvm_errno"]=errno.errorcode.get(e.errno,"OTHER")
+              finally:
+                  if vm is not None: os.close(vm)
+                  if fd is not None: os.close(fd)
+          else:
+              r["device_open"]="NOT_ATTEMPTED_NO_CHAR_DEVICE"
+          qemu=shutil.which("qemu-system-x86_64")
+          r["qemu_present"]=bool(qemu)
+          def boot(acc):
+              with tempfile.TemporaryDirectory() as d:
+                  disk=pathlib.Path(d)/"boot.img"
+                  # Tiny own boot sector: finite decrement loop, write only to QEMU debug ports, exit.
+                  body=bytes.fromhex("66 b9 00 00 40 00 66 49 75 fc ba e9 00 b0 47 ee ba f4 00 b0 10 ee fa f4 eb fc")
+                  disk.write_bytes(body+b"\0"*(510-len(body))+b"\x55\xaa")
+                  t=time.monotonic_ns()
+                  try:
+                      p=subprocess.run([qemu,"-machine","pc","-accel",acc,"-cpu","qemu64" if acc=="tcg" else "host",
+                        "-m","64M","-smp","1","-drive","file="+str(disk)+",if=floppy,format=raw,readonly=on",
+                        "-boot","a","-display","none","-serial","none","-monitor","none","-no-reboot","-net","none",
+                        "-debugcon","stdio","-device","isa-debug-exit,iobase=0xf4,iosize=0x04"],timeout=12,capture_output=True)
+                      return {"status":"PASS" if p.returncode==33 and p.stdout==b"G" else "NO_GUEST_MARKER","wall_ms":(time.monotonic_ns()-t)//1000000}
+                  except subprocess.TimeoutExpired:
+                      return {"status":"TIMEOUT"}
+          r["qemu_kvm"]=boot("kvm") if qemu and r["kvm_create_vm"] else {"status":"NOT_RUN_GATE"}
+          r["qemu_tcg"]=boot("tcg") if qemu and not r["kvm_create_vm"] else {"status":"NOT_RUN_GATE"}
+          sdk=pathlib.Path(os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME") or "/opt/android-sdk")
+          emulator=sdk/"emulator/emulator"
+          r["emulator_present"]=emulator.is_file()
+          r["android_pages"]={}
+          for page,tag in [(4096,"google_apis"),(16384,"google_apis_ps16k")]:
+              image=sdk/"system-images/android-36"/tag/"x86_64/system.img"
+              r["android_pages"][str(page)]={"image_present":image.is_file(),"boot":"NOT_RUN"}
+          if emulator.is_file() and r["kvm_create_vm"]:
+              try:
+                  r["emulator_accel_rc"]=subprocess.run([str(emulator),"-accel-check"],timeout=8,capture_output=True).returncode
+              except subprocess.TimeoutExpired: r["emulator_accel_rc"]="TIMEOUT"
+          pathlib.Path("/kaggle/working/guard-kvm-probe.json").write_text(json.dumps(r,sort_keys=True))
+          KAGGLE_PROBE
+          cat > submit.py <<'KAGGLE_SUBMIT'
+          import contextlib, hashlib, io, json, os, pathlib, re, tempfile, time
+          from kaggle.api.kaggle_api_extended import KaggleApi
+          def emit(**v): print("KAGGLE_CPU_GATE", json.dumps(v,sort_keys=True),flush=True)
+          if not os.environ.get("KAGGLE_API_TOKEN"):
+              emit(state="HOLD_MISSING_AUTH"); raise SystemExit(2)
+          step="auth"
+          capture=io.StringIO()
+          try:
+              with contextlib.redirect_stdout(capture),contextlib.redirect_stderr(capture),tempfile.TemporaryDirectory() as d:
+                  base=pathlib.Path(d); api=KaggleApi(); api.authenticate()
+                  owner=api.get_config_value(api.CONFIG_NAME_USER)
+                  assert isinstance(owner,str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,39}",owner)
+                  quota=api.quota_view()
+                  assert quota is not None
+                  emit=emit
+                  step="submit_once"
+                  nonce=os.environ["GITHUB_RUN_ID"]
+                  assert nonce.isdecimal() and os.environ["GITHUB_RUN_ATTEMPT"]=="1"
+                  title="Guard private CPU KVM probe "+nonce
+                  slug=owner+"/guard-private-cpu-kvm-probe-"+nonce
+                  src="NONCE="+repr(nonce)+"\n"+pathlib.Path("probe.py").read_text()
+                  nb={"cells":[{"cell_type":"code","execution_count":None,"metadata":{},"outputs":[],"source":src.splitlines(keepends=True)}],
+                      "metadata":{"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"}},"nbformat":4,"nbformat_minor":4}
+                  (base/"probe.ipynb").write_text(json.dumps(nb))
+                  config={"id":slug,"title":title,"code_file":"probe.ipynb","language":"python","kernel_type":"notebook",
+                          "is_private":True,"enable_gpu":False,"enable_tpu":False,"enable_internet":False,
+                          "dataset_sources":[],"kernel_sources":[],"competition_sources":[],"model_sources":[]}
+                  (base/"kernel-metadata.json").write_text(json.dumps(config))
+                  # Never retry writes, even when the acknowledgement is unknown.
+                  resp=api.kernels_push(str(base),timeout="180")
+                  if resp.error: raise RuntimeError("provider_rejected")
+                  version=int(resp.versionNumber)
+                  assert version==1
+                  exact=slug+"/"+str(version)
+                  step="privacy_readback"
+                  verified=base/"readback"; verified.mkdir()
+                  api.kernels_pull(exact,str(verified),metadata=True,quiet=True)
+                  meta=json.loads((verified/"kernel-metadata.json").read_text())
+                  def boolean(k,v): return str(meta[k]).lower()==str(v).lower()
+                  assert boolean("is_private",True) and all(boolean(k,False) for k in ("enable_gpu","enable_tpu","enable_internet"))
+                  assert all(not meta.get(k) for k in ("dataset_sources","kernel_sources","competition_sources","model_sources"))
+                  with contextlib.redirect_stdout(__import__('sys').__stdout__):
+                      emit(state="SUBMITTED_PRIVATE_CPU",version=version,scope="NO_APK_NO_UPLOAD_OUTPUT_TO_PUBLIC_REPO")
+                  step="status_readback"
+                  end=time.monotonic()+210
+                  status="unknown"
+                  while time.monotonic()<end:
+                      status=str(api.kernels_status(exact).status).lower().split(".")[-1]
+                      if status in {"complete","error","cancelled","canceled"}: break
+                      time.sleep(12)
+                  if status!="complete":
+                      with contextlib.redirect_stdout(__import__('sys').__stdout__):
+                          emit(state="HOLD_NOTEBOOK_NOT_COMPLETE",version=version,status=status if status in {"running","queued","error","cancelled","canceled"} else "unknown")
+                      raise SystemExit(3)
+                  step="output_readback"
+                  out=base/"output";out.mkdir()
+                  api.kernels_output(exact,str(out),file_pattern=r"^guard-kvm-probe\.json$",force=False,quiet=True)
+                  path=out/"guard-kvm-probe.json"
+                  assert path.is_file() and path.stat().st_size<=8192
+                  raw=path.read_bytes(); result=json.loads(raw)
+                  assert result["nonce"]==nonce and result["schema"]=="guard.kaggle.cpu.kvm.v1"
+                  safe={"schema","architecture","cpu_logical","cpu_affinity","disk_free_bytes","MemTotal_kib","MemAvailable_kib","cpu.max","memory.max","pids.max","cpu_flags","device","device_open","kvm_api_version","kvm_create_vm","kvm_errno","qemu_present","qemu_kvm","qemu_tcg","emulator_present","android_pages","emulator_accel_rc"}
+                  assert set(result)<=(safe|{"nonce"})
+                  result.pop("nonce")
+              emit(state="PRIVATE_CPU_ORIGINAL_READBACK",version=version,receipt_sha256=hashlib.sha256(raw).hexdigest(),measurements=result)
+          except SystemExit: raise
+          except BaseException as e:
+              code=getattr(getattr(e,"response",None),"status_code",None)
+              emit(state="HOLD",stage=step,kind=type(e).__name__,http=code if isinstance(code,int) else None,no_retries=True)
+              raise SystemExit(2)
+          KAGGLE_SUBMIT
+          python3 -u submit.py
